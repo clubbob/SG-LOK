@@ -7,6 +7,20 @@
 
 **대체품(mappings 등)**: 읽기/쓰기에 `request.auth != null`이 필요합니다. 일반 회원은 이메일 로그인, 관리자 화면은 **익명 로그인**을 쓰는 경우 Firebase Console에서 **Authentication → 익명** 사용이 켜져 있어야 합니다.
 
+## 자재재고 현황 (`valveMaterialStockBalances`) 권한 오류 — 빠른 수정
+
+**자재재고 현황**·**입출고 등록**(잔고 갱신)에서 `Missing or insufficient permissions`가 나면, Console 규칙에 아래 `match`가 **없는 것**이 대부분입니다. `valveMaterialReceipts` 블록 **아래**에 추가하고 **게시**하세요.
+
+```javascript
+    match /valveMaterialStockBalances/{balanceId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null;
+    }
+```
+
+- 기존 밸브 규칙에서 쓰기를 `isAdmin()`으로만 열어두었다면, 위 `create, update, delete`도 **동일 조건**으로 맞추세요.
+- 게시 후 재고 화면이 비어 있으면 한 번: `npx tsx scripts/rebuildValveMaterialStockBalances.mts`
+
 ## 기계 관리 (`productionMachines`) 권한 오류 — 빠른 수정
 
 기계 관리·생산요청 기계 선택에서 `Missing or insufficient permissions`가 나면, Console 규칙에 아래 `match` 블록이 **없는 것**입니다. `productionRequests` 규칙 **위쪽** 등 `match /databases/{database}/documents` 안에 추가한 뒤 **게시**하세요.
@@ -90,6 +104,24 @@ service cloud.firestore {
     match /productionMachines/{machineId} {
       allow read: if request.auth != null;
       allow create, update, delete: if request.auth != null;
+    }
+
+    // valveMaterialCategories: 밸브 자재 1·2·3차 카테고리 (parentId 연결)
+    match /valveMaterialCategories/{categoryId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // valveMaterialReceipts: 밸브 자재입출고 등록
+    match /valveMaterialReceipts/{receiptId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // valveMaterialStockBalances: 품목별 입·출고·현재고 집계 (입출고 등록 시 증분 갱신)
+    match /valveMaterialStockBalances/{balanceId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if isAdmin();
     }
     
     // productionRequests 컬렉션: 생산요청 관리

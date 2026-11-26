@@ -7,12 +7,13 @@ import { Button } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import {
   getAllowedMenusOrDefault,
+  getMenuAccessKeysForUi,
   isPathGuardExcluded,
   MENU_ACCESS_LABELS,
   resolveFallbackPath,
   resolveMenuKeyByPath,
 } from '@/lib/auth/menuAccess';
-import { hasEffectiveAdminAccess } from '@/lib/auth/adminBootstrap';
+import { hasEffectiveAdminAccess, isBootstrapAdminEmail } from '@/lib/auth/adminBootstrap';
 
 export default function Header() {
   const { user, userProfile, isAuthenticated, signOut, loading } = useAuth();
@@ -21,6 +22,7 @@ export default function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isProdMenuOpen, setIsProdMenuOpen] = useState(false);
+  const [isValveMenuOpen, setIsValveMenuOpen] = useState(false);
   const [isCertMenuOpen, setIsCertMenuOpen] = useState(false);
   const [isInventoryMenuOpen, setIsInventoryMenuOpen] = useState(false);
   const [isSubstituteMenuOpen, setIsSubstituteMenuOpen] = useState(false);
@@ -29,7 +31,7 @@ export default function Header() {
   const userMenuAreaRef = useRef<HTMLDivElement | null>(null);
 
   const anyDesktopDropdownOpen =
-    isProdMenuOpen || isCertMenuOpen || isInventoryMenuOpen || isSubstituteMenuOpen || isUserMenuOpen;
+    isProdMenuOpen || isValveMenuOpen || isCertMenuOpen || isInventoryMenuOpen || isSubstituteMenuOpen || isUserMenuOpen;
 
   useEffect(() => {
     if (!anyDesktopDropdownOpen) return;
@@ -38,6 +40,7 @@ export default function Header() {
       if (desktopNavRef.current?.contains(target)) return;
       if (userMenuAreaRef.current?.contains(target)) return;
       setIsProdMenuOpen(false);
+      setIsValveMenuOpen(false);
       setIsCertMenuOpen(false);
       setIsInventoryMenuOpen(false);
       setIsSubstituteMenuOpen(false);
@@ -50,6 +53,7 @@ export default function Header() {
   useEffect(() => {
     setIsMobileMenuOpen(false);
     setIsProdMenuOpen(false);
+    setIsValveMenuOpen(false);
     setIsCertMenuOpen(false);
     setIsInventoryMenuOpen(false);
     setIsSubstituteMenuOpen(false);
@@ -77,7 +81,9 @@ export default function Header() {
     if (isPathGuardExcluded(pathname)) return;
     const currentMenuKey = resolveMenuKeyByPath(pathname);
     if (!currentMenuKey) return;
-    const allowedMenus = getAllowedMenusOrDefault(userProfile.allowedMenus);
+    const allowedMenus = isBootstrapAdminEmail(userProfile.email)
+      ? getMenuAccessKeysForUi()
+      : getAllowedMenusOrDefault(userProfile.allowedMenus);
     if (allowedMenus.includes(currentMenuKey)) return;
     if (blockedAlertPath === pathname) return;
     setBlockedAlertPath(pathname);
@@ -134,6 +140,7 @@ export default function Header() {
 
   const closeAllHeaderMenus = () => {
     setIsProdMenuOpen(false);
+    setIsValveMenuOpen(false);
     setIsCertMenuOpen(false);
     setIsInventoryMenuOpen(false);
     setIsSubstituteMenuOpen(false);
@@ -166,7 +173,7 @@ export default function Header() {
             <nav
               ref={desktopNavRef}
               className={`hidden md:flex items-center gap-2 lg:gap-3 min-w-0 ${
-                isProdMenuOpen || isCertMenuOpen || isInventoryMenuOpen || isSubstituteMenuOpen
+                isProdMenuOpen || isValveMenuOpen || isCertMenuOpen || isInventoryMenuOpen || isSubstituteMenuOpen
                   ? 'relative z-[100]'
                   : ''
               }`}
@@ -186,6 +193,7 @@ export default function Header() {
                   type="button"
                   onClick={() => {
                     setIsProdMenuOpen((prev) => !prev);
+                    setIsValveMenuOpen(false);
                     setIsCertMenuOpen(false);
                     setIsInventoryMenuOpen(false);
                     setIsSubstituteMenuOpen(false);
@@ -235,12 +243,61 @@ export default function Header() {
                 )}
               </div>
 
+              <div className={`relative ${isValveMenuOpen ? 'z-[100]' : ''}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsValveMenuOpen((prev) => !prev);
+                    setIsProdMenuOpen(false);
+                    setIsCertMenuOpen(false);
+                    setIsInventoryMenuOpen(false);
+                    setIsSubstituteMenuOpen(false);
+                  }}
+                  className={`px-4 py-2.5 rounded-md text-base font-semibold transition-colors shadow-sm flex items-center gap-2 whitespace-nowrap ${
+                    isActivePath('/valve')
+                      ? 'bg-blue-700 text-white'
+                      : 'text-white hover:bg-blue-600 hover:text-white'
+                  }`}
+                >
+                  밸브관리
+                  <svg
+                    className={`w-4 h-4 transition-transform ${isValveMenuOpen ? 'rotate-180' : ''}`}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+                {isValveMenuOpen && (
+                  <div className="absolute left-0 top-full z-[100] mt-1 w-48 rounded-lg bg-white shadow-lg border border-gray-200">
+                    <div className="py-2">
+                      <Link
+                        href="/valve"
+                        onClick={() => setIsValveMenuOpen(false)}
+                        className="block px-4 py-2 text-sm text-gray-800 hover:bg-gray-50 hover:text-blue-600 hover:font-semibold"
+                      >
+                        밸브관리 메인
+                      </Link>
+                      <Link
+                        href="/valve/stock"
+                        onClick={() => setIsValveMenuOpen(false)}
+                        className="block px-4 py-2 text-sm text-gray-800 hover:bg-gray-50 hover:text-blue-600 hover:font-semibold"
+                      >
+                        자재재고 현황
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className={`relative ${isCertMenuOpen ? 'z-[100]' : ''}`}>
                 <button
                   type="button"
                   onClick={() => {
                     setIsCertMenuOpen((prev) => !prev);
                     setIsProdMenuOpen(false);
+                    setIsValveMenuOpen(false);
                     setIsInventoryMenuOpen(false);
                     setIsSubstituteMenuOpen(false);
                   }}
@@ -295,6 +352,7 @@ export default function Header() {
                   onClick={() => {
                     setIsInventoryMenuOpen((prev) => !prev);
                     setIsProdMenuOpen(false);
+                    setIsValveMenuOpen(false);
                     setIsCertMenuOpen(false);
                     setIsSubstituteMenuOpen(false);
                   }}
@@ -356,6 +414,7 @@ export default function Header() {
                   onClick={() => {
                     setIsSubstituteMenuOpen((prev) => !prev);
                     setIsProdMenuOpen(false);
+                    setIsValveMenuOpen(false);
                     setIsCertMenuOpen(false);
                     setIsInventoryMenuOpen(false);
                   }}
@@ -602,6 +661,30 @@ export default function Header() {
                 onClick={() => setIsMobileMenuOpen(false)}
               >
                 생산요청 현황
+              </Link>
+
+              <p className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-blue-100/90">밸브관리</p>
+              <Link
+                href="/valve"
+                className={`mx-2 px-4 py-2.5 rounded-lg text-[15px] font-medium transition-colors ${
+                  pathname === '/valve'
+                    ? 'bg-blue-700 text-white'
+                    : 'text-white/95 hover:bg-blue-600'
+                }`}
+                onClick={() => setIsMobileMenuOpen(false)}
+              >
+                밸브관리 메인
+              </Link>
+              <Link
+                href="/valve/stock"
+                className={`mx-2 px-4 py-2.5 rounded-lg text-[15px] font-medium transition-colors ${
+                  isActivePath('/valve/stock')
+                    ? 'bg-blue-700 text-white'
+                    : 'text-white/95 hover:bg-blue-600'
+                }`}
+                onClick={() => setIsMobileMenuOpen(false)}
+              >
+                자재재고 현황
               </Link>
 
               <p className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-blue-100/90">성적서관리</p>

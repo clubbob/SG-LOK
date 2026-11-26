@@ -3,6 +3,7 @@ import { SHOW_DEALER_MENU } from '@/lib/featureFlags';
 export const MENU_ACCESS_KEYS = [
   'dashboard',
   'production',
+  'valve',
   'certificate',
   'inventory',
   'dealer',
@@ -23,6 +24,7 @@ export function getMenuAccessKeysForUi(): MenuAccessKey[] {
 export const MENU_ACCESS_LABELS: Record<MenuAccessKey, string> = {
   dashboard: '대시보드',
   production: '생산관리',
+  valve: '밸브관리',
   certificate: '성적서관리',
   inventory: '재고관리',
   dealer: '대리점관리',
@@ -35,6 +37,7 @@ export const MENU_ACCESS_LABELS: Record<MenuAccessKey, string> = {
 const MENU_PATH_PREFIXES: Record<MenuAccessKey, string[]> = {
   dashboard: ['/dashboard', '/'],
   production: ['/production'],
+  valve: ['/valve'],
   certificate: ['/certificate'],
   inventory: ['/inventory'],
   dealer: ['/dealer-customers'],
@@ -89,6 +92,8 @@ export function resolveFallbackPath(allowedMenus: MenuAccessKey[]): string {
       return '/';
     case 'production':
       return '/production';
+    case 'valve':
+      return '/valve';
     case 'certificate':
       return '/certificate';
     case 'inventory':

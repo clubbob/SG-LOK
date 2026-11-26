@@ -1,0 +1,73 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Header, Footer } from '@/components/layout';
+import { Button } from '@/components/ui';
+import { ValveMaterialStockPanel } from '@/components/valve/ValveMaterialStockPanel';
+import { useAuth } from '@/hooks/useAuth';
+
+export default function ValveStockPage() {
+  const { isAuthenticated, loading } = useAuth();
+  const router = useRouter();
+  const refreshRef = useRef<(() => Promise<void>) | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshReady, setRefreshReady] = useState(false);
+
+  useEffect(() => {
+    if (!loading && !isAuthenticated) {
+      router.push('/login');
+    }
+  }, [loading, isAuthenticated, router]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600">로딩 중...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return null;
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <Header />
+      <main className="flex-1 bg-gray-50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-12">
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">자재재고 현황</h1>
+              <p className="mt-1 text-sm text-gray-600">
+                누적 입·출고를 반영한 <span className="font-medium text-gray-800">현재 시점</span> 재고입니다.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              disabled={refreshing || !refreshReady}
+              onClick={() => void refreshRef.current?.()}
+            >
+              {refreshing ? '새로고침 중…' : '새로고침'}
+            </Button>
+          </div>
+          <ValveMaterialStockPanel
+            onBindRefresh={(fn) => {
+              refreshRef.current = fn;
+              setRefreshReady(true);
+            }}
+            onRefreshingChange={setRefreshing}
+          />
+        </div>
+      </main>
+      <Footer />
+    </div>
+  );
+}

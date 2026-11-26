@@ -1,6 +1,6 @@
-# Stop Next dev listeners on 3000-3005, clean .next, start a single dev server.
+# Stop stray Next dev for this repo, clean .next, start dev (Turbopack).
 $ErrorActionPreference = "SilentlyContinue"
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $root
 
 function Stop-ListenersOnPort([int]$port) {
@@ -19,10 +19,12 @@ foreach ($port in 3000..3015) {
   Stop-ListenersOnPort $port
 }
 
-# Orphan next dev for this repo (parent npm may respawn — stop start-server.js from sglok)
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ForEach-Object {
-  if ($_.CommandLine -like "*D:\project\sglok*" -and $_.CommandLine -like "*start-server*") {
-    Write-Host "Stopping sglok next server PID $($_.ProcessId)"
+  $cmd = $_.CommandLine
+  if (-not $cmd) { return }
+  if ($cmd -notlike "*$root*") { return }
+  if ($cmd -like "*next*dev*" -or $cmd -like "*start-server*" -or $cmd -like "*turbopack*") {
+    Write-Host "Stopping node PID $($_.ProcessId)"
     Stop-Process -Id $_.ProcessId -Force
   }
 }

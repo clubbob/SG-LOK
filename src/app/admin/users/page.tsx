@@ -198,7 +198,8 @@ export default function AdminUsersPage() {
     const parsed = normalizeAllowedMenus(user.allowedMenus);
     const defaults = getMenuAccessKeysForUi();
     const parsedFiltered = parsed.filter((k) => defaults.includes(k));
-    setMenuDraft(parsedFiltered.length > 0 ? parsedFiltered : defaults);
+    const isMainAdmin = user.isAdmin === true && isBootstrapAdminEmail(user.email);
+    setMenuDraft(isMainAdmin || parsedFiltered.length === 0 ? defaults : parsedFiltered);
     setError('');
     setSuccessMessage('');
   };

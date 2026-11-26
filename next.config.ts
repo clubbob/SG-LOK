@@ -8,16 +8,15 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   /**
-   * Windows에서 일부 환경(백신·네트워크 드라이브·파일 잠금)에서 파일 이벤트가 불안정하면
-   * 저장 직후 HMR이 꼬이거나 Internal Server Error가 잠깐 나는 경우가 있습니다.
-   * 폴링으로 감시하면 안정적인 편입니다.
+   * Windows(백신·OneDrive·파일 잠금)에서 webpack dev 시 HMR/청크 쓰기가 UNKNOWN(-4094)로
+   * 실패하는 경우가 있습니다. 기본은 `npm run dev`(Turbopack). webpack은 `npm run dev:webpack`.
    */
   webpack: (config, { dev }) => {
     if (dev && process.platform === "win32") {
       config.watchOptions = {
         ...config.watchOptions,
         poll: 1000,
-        aggregateTimeout: 300,
+        aggregateTimeout: 500,
         ignored: ["**/.next/**", "**/node_modules/**", "**/.git/**"],
       };
     }

@@ -109,6 +109,21 @@ const adminMenuItems: MenuItem[] = [
     ],
   },
   {
+    id: 'valve',
+    label: '밸브관리',
+    path: '/admin/valve',
+    icon: (
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+      </svg>
+    ),
+    subItems: [
+      { id: 'valve-materials', label: '자재입출고 등록', path: '/admin/valve/materials' },
+      { id: 'valve-stock', label: '자재재고 현황', path: '/admin/valve/stock' },
+      { id: 'valve-categories', label: '자재 카테고리 관리', path: '/admin/valve/categories' },
+    ],
+  },
+  {
     id: 'certificate',
     label: '성적서관리',
     icon: (
@@ -179,6 +194,7 @@ function normalizeMenuPath(path: string | undefined) {
 
 const GROUP_DEFAULT_PATH: Record<string, string> = {
   production: '/admin/production',
+  valve: '/admin/valve',
   certificate: '/admin/certificate/list2',
   inventory: '/admin/inventory',
   'dealer-customers': '/admin/dealer-customers',
@@ -506,6 +522,7 @@ export default function AdminLayout({
   const navItems = [
     'home',
     'production',
+    'valve',
     'certificate',
     'inventory',
     'dealer-customers',

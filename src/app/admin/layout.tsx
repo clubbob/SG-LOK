@@ -118,8 +118,8 @@ const adminMenuItems: MenuItem[] = [
       </svg>
     ),
     subItems: [
-      { id: 'valve-materials', label: '자재입출고 등록', path: '/admin/valve/materials' },
-      { id: 'valve-stock', label: '자재재고 현황', path: '/admin/valve/stock' },
+      { id: 'valve-materials', label: '자재 입출고 등록', path: '/admin/valve/materials' },
+      { id: 'valve-stock', label: '자재 재고 현황', path: '/admin/valve/stock' },
       { id: 'valve-categories', label: '자재 카테고리 관리', path: '/admin/valve/categories' },
     ],
   },

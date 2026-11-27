@@ -13,7 +13,7 @@ export default function AdminValveStockPage() {
     <div className="p-4 sm:p-8">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재재고 현황</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 재고 현황</h1>
           <p className="mt-1 text-sm text-gray-600">
             누적 입·출고를 반영한 <span className="font-medium text-gray-800">현재 시점</span> 재고입니다.
           </p>

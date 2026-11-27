@@ -76,22 +76,8 @@ function pathColumnLabels(
   return cols;
 }
 
-function isInBranch(
-  items: ValveMaterialCategory[],
-  row: ValveMaterialCategory,
-  anchorId: string
-): boolean {
-  if (row.id === anchorId) return true;
-  let current: ValveMaterialCategory | undefined = row;
-  const seen = new Set<string>();
-  while (current) {
-    if (seen.has(current.id)) break;
-    seen.add(current.id);
-    if (current.parentId === anchorId) return true;
-    if (!current.parentId) break;
-    current = items.find((c) => c.id === current!.parentId);
-  }
-  return false;
+function hasActiveChildren(activeItems: ValveMaterialCategory[], id: string): boolean {
+  return activeItems.some((c) => c.parentId === id);
 }
 
 function collectActiveDescendants(list: ValveMaterialCategory[], id: string): string[] {
@@ -162,6 +148,13 @@ export default function AdminValveCategoriesPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [listError, setListError] = useState('');
+  const [listActionError, setListActionError] = useState('');
+  const [listActionSuccess, setListActionSuccess] = useState('');
+
+  const clearListActionFeedback = () => {
+    setListActionError('');
+    setListActionSuccess('');
+  };
 
   useEffect(() => {
     let unsubPrimary = () => {};
@@ -250,10 +243,10 @@ export default function AdminValveCategoriesPage() {
 
   const activeItems = useMemo(() => items.filter((c) => c.active), [items]);
 
-  const sortedList = useMemo(
-    () => [...activeItems].sort((a, b) => compareForDisplay(items, a, b)),
-    [activeItems, items]
-  );
+  const sortedList = useMemo(() => {
+    const leaves = activeItems.filter((row) => !hasActiveChildren(activeItems, row.id));
+    return leaves.sort((a, b) => compareForDisplay(items, a, b));
+  }, [activeItems, items]);
 
   const listAnchorId =
     form.quaternaryCategoryId ||
@@ -269,13 +262,10 @@ export default function AdminValveCategoriesPage() {
     let filtered: ValveMaterialCategory[];
     if (anchor.level === 4) {
       filtered = activeItems.filter((r) => r.id === listAnchorId);
-    } else if (anchor.level === 3) {
-      filtered = activeItems.filter(
-        (r) => r.level === 4 && r.parentId === listAnchorId
-      );
     } else {
+      const childLevel = anchor.level + 1;
       filtered = activeItems.filter(
-        (row) => row.level > anchor.level && isInBranch(items, row, listAnchorId)
+        (r) => r.level === childLevel && r.parentId === listAnchorId
       );
     }
     return filtered.sort((a, b) => compareForDisplay(items, a, b));
@@ -428,7 +418,7 @@ export default function AdminValveCategoriesPage() {
   const persistSiblingOrder = useCallback(
     async (siblings: ValveMaterialCategory[]) => {
       setSaving(true);
-      setError('');
+      clearListActionFeedback();
       try {
         await ensureFirebaseAuthForAdmin();
         const headers = await authHeaders();
@@ -442,14 +432,14 @@ export default function AdminValveCategoriesPage() {
           });
           const data = await readResponseJsonSafe<{ message?: string }>(res);
           if (!res.ok) {
-            setError(data?.message || '순서 저장에 실패했습니다.');
+            setListActionError(data?.message || '순서 저장에 실패했습니다.');
             return;
           }
         }
-        setSuccess('표시 순서를 저장했습니다. 입출고 등록 목록에 반영됩니다.');
+        setListActionSuccess('표시 순서를 저장했습니다. 입출고 등록 목록에 반영됩니다.');
       } catch (e) {
         console.error(e);
-        setError('순서 저장에 실패했습니다.');
+        setListActionError('순서 저장에 실패했습니다.');
       } finally {
         setSaving(false);
       }
@@ -468,7 +458,8 @@ export default function AdminValveCategoriesPage() {
         (activeRow.parentId ?? null) !== (overRow.parentId ?? null) ||
         activeRow.level !== overRow.level
       ) {
-        setError('같은 상위·같은 단계 항목끼리만 순서를 바꿀 수 있습니다.');
+        setListActionSuccess('');
+        setListActionError('같은 상위·같은 단계 항목끼리만 순서를 바꿀 수 있습니다.');
         return;
       }
       const siblings = siblingsOf(activeItems, activeRow);
@@ -484,36 +475,35 @@ export default function AdminValveCategoriesPage() {
   );
 
   const handleDelete = async (row: ValveMaterialCategory) => {
-    const descendants = collectActiveDescendants(activeItems, row.id);
-    const message =
-      descendants.length > 0
-        ? `「${row.label}」과 하위 ${descendants.length}건을 목록에서 삭제할까요?`
-        : `「${row.label}」을(를) 목록에서 삭제할까요?`;
-    if (!window.confirm(message)) return;
+    const descendantCount = collectActiveDescendants(activeItems, row.id).length;
+    if (descendantCount > 0) {
+      setListActionSuccess('');
+      setListActionError(
+        `「${row.label}」 아래에 카테고리가 ${descendantCount}건 있습니다. 이 항목만 지우면 하위가 남아 구조가 깨지므로, 하위(맨 아래 단계부터)를 먼저 삭제해 주세요.`
+      );
+      return;
+    }
+    if (!window.confirm(`「${row.label}」을(를) 목록에서 삭제할까요?`)) return;
 
-    setError('');
-    setSuccess('');
+    clearListActionFeedback();
     try {
       await ensureFirebaseAuthForAdmin();
       const headers = await authHeaders();
-      const ids = [...descendants].reverse().concat(row.id);
-      for (const id of ids) {
-        const res = await fetch('/api/admin/valve/material-categories', {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({ id, active: false }),
-        });
-        const data = await readResponseJsonSafe<{ message?: string }>(res);
-        if (!res.ok) {
-          setError(data?.message || '삭제에 실패했습니다.');
-          return;
-        }
+      const res = await fetch('/api/admin/valve/material-categories', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ id: row.id, active: false }),
+      });
+      const data = await readResponseJsonSafe<{ message?: string }>(res);
+      if (!res.ok) {
+        setListActionError(data?.message || '삭제에 실패했습니다.');
+        return;
       }
-      if (editingId === row.id || (editingId && descendants.includes(editingId))) resetForm();
-      setSuccess('삭제했습니다.');
+      if (editingId === row.id) resetForm();
+      setListActionSuccess('삭제했습니다.');
     } catch (e) {
       console.error(e);
-      setError('삭제에 실패했습니다.');
+      setListActionError('삭제에 실패했습니다.');
     }
   };
 
@@ -522,7 +512,7 @@ export default function AdminValveCategoriesPage() {
       <div className="mb-6">
         <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 카테고리 관리</h1>
         <p className="mt-1 text-sm text-gray-600">
-          자재입출고 등록 화면에서 사용하는 카테고리를 설정하는 페이지입니다.
+          자재 입출고 등록 화면에서 사용하는 카테고리를 설정하는 페이지입니다.
         </p>
       </div>
 
@@ -662,7 +652,7 @@ export default function AdminValveCategoriesPage() {
               required
             />
 
-            <div className="flex flex-wrap gap-2 pb-0.5">
+            <div className="flex flex-wrap justify-end gap-2 pb-0.5">
               <Button type="submit" disabled={saving}>
                 {saving ? '저장 중…' : editingId ? '저장' : '등록'}
               </Button>
@@ -692,17 +682,23 @@ export default function AdminValveCategoriesPage() {
             <p className="mt-1 text-xs text-gray-600">
               {listFilterActive ? (
                 <>
-                  선택 경로 기준 <span className="font-medium tabular-nums">{displayedList.length}</span>건
-                  {sortedList.length !== displayedList.length && (
-                    <>
-                      {' '}
-                      (전체 <span className="font-medium tabular-nums">{sortedList.length}</span>건)
-                    </>
-                  )}
+                  {(() => {
+                    const anchor = items.find((c) => c.id === listAnchorId);
+                    const lvl = anchor ? anchor.level + 1 : 0;
+                    const lvlLabel = lvl >= 1 && lvl <= 4 ? `${lvl}차` : '하위';
+                    return (
+                      <>
+                        선택 경로의 <span className="font-medium">{lvlLabel}</span>{' '}
+                        <span className="font-medium tabular-nums">{displayedList.length}</span>건
+                      </>
+                    );
+                  })()}
                 </>
               ) : (
                 <>
-                  총 <span className="font-medium tabular-nums">{sortedList.length}</span>건
+                  말단 <span className="font-medium tabular-nums">{sortedList.length}</span>건 (하위 있는 상위는
+                  표시 안 함) · 등록 전체{' '}
+                  <span className="font-medium tabular-nums">{activeItems.length}</span>건
                 </>
               )}
               {' · '}⠿ 드래그로 같은 상위·같은 단계끼리 순서 변경
@@ -719,7 +715,9 @@ export default function AdminValveCategoriesPage() {
           <div className="p-8 text-center text-gray-600">목록을 불러오는 중…</div>
         ) : displayedList.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
-            {listFilterActive ? '선택한 경로에 해당하는 카테고리가 없습니다.' : '표시할 카테고리가 없습니다.'}
+            {listFilterActive
+              ? '선택한 경로의 해당 단계 카테고리가 없습니다.'
+              : '말단 카테고리가 없습니다. 상단에서 경로를 선택하면 그 단계 항목이 표시됩니다.'}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -740,6 +738,7 @@ export default function AdminValveCategoriesPage() {
                   <tbody className="divide-y divide-gray-100">
                     {displayedList.map((row, index) => {
                       const [c1, c2, c3, c4] = pathColumnLabels(items, row);
+                      const rowHasChildren = hasActiveChildren(activeItems, row.id);
                       return (
                         <ValveMaterialCategorySortableRow key={row.id} id={row.id}>
                           {(dragHandle) => (
@@ -755,14 +754,16 @@ export default function AdminValveCategoriesPage() {
                                   <Button type="button" variant="outline" size="sm" onClick={() => startEdit(row)}>
                                     수정
                                   </Button>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => void handleDelete(row)}
-                                  >
-                                    삭제
-                                  </Button>
+                                  {!rowHasChildren && (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => void handleDelete(row)}
+                                    >
+                                      삭제
+                                    </Button>
+                                  )}
                                 </div>
                               </td>
                             </>
@@ -777,6 +778,33 @@ export default function AdminValveCategoriesPage() {
           </div>
         )}
       </div>
+
+      {(listActionError || listActionSuccess) && (
+        <div
+          className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 pointer-events-none"
+          role={listActionError ? 'alert' : 'status'}
+        >
+          <div
+            className={`pointer-events-auto flex w-full max-w-2xl items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg ${
+              listActionError
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-green-200 bg-green-50 text-green-900'
+            }`}
+          >
+            <p className="flex-1 leading-relaxed">{listActionError || listActionSuccess}</p>
+            <button
+              type="button"
+              className="shrink-0 rounded p-1 text-gray-500 hover:bg-black/5 hover:text-gray-800"
+              aria-label="알림 닫기"
+              onClick={clearListActionFeedback}
+            >
+              <span aria-hidden className="text-lg leading-none">
+                ×
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -284,7 +284,7 @@ export default function Header() {
                         onClick={() => setIsValveMenuOpen(false)}
                         className="block px-4 py-2 text-sm text-gray-800 hover:bg-gray-50 hover:text-blue-600 hover:font-semibold"
                       >
-                        자재재고 현황
+                        자재 재고 현황
                       </Link>
                     </div>
                   </div>
@@ -684,7 +684,7 @@ export default function Header() {
                 }`}
                 onClick={() => setIsMobileMenuOpen(false)}
               >
-                자재재고 현황
+                자재 재고 현황
               </Link>
 
               <p className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-blue-100/90">성적서관리</p>

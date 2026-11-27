@@ -466,7 +466,7 @@ export default function AdminValveMaterialsPage() {
   return (
     <div className="p-4 sm:p-8">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재입출고 등록</h1>
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 입출고 등록</h1>
         <Link
           href="/admin/valve/categories"
           className="text-sm font-medium text-blue-600 hover:text-blue-800 hover:underline"
@@ -680,7 +680,7 @@ export default function AdminValveMaterialsPage() {
             </p>
           )}
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <Button type="submit" disabled={saving || primaryCategories.length === 0}>
               {saving ? '등록 중…' : isInboundTab ? '입고 등록' : '출고 등록'}
             </Button>

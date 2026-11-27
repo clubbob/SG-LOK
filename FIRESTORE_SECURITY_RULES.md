@@ -123,6 +123,12 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create, update, delete: if isAdmin();
     }
+
+    // valveAssemblySchedules: 밸브 조립 일정 (1차별 sortOrder, API로 쓰기)
+    match /valveAssemblySchedules/{scheduleId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if isAdmin();
+    }
     
     // productionRequests 컬렉션: 생산요청 관리
     match /productionRequests/{requestId} {

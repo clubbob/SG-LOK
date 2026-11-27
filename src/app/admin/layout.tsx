@@ -121,6 +121,12 @@ const adminMenuItems: MenuItem[] = [
       { id: 'valve-materials', label: '자재 입출고 등록', path: '/admin/valve/materials' },
       { id: 'valve-stock', label: '자재 재고 현황', path: '/admin/valve/stock' },
       { id: 'valve-categories', label: '자재 카테고리 관리', path: '/admin/valve/categories' },
+      { id: 'valve-assembly-schedule', label: '조립 일정 등록', path: '/admin/valve/assembly-schedule' },
+      {
+        id: 'valve-assembly-schedule-status',
+        label: '조립 일정 현황',
+        path: '/admin/valve/assembly-schedule-status',
+      },
     ],
   },
   {

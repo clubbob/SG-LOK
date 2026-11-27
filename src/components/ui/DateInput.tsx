@@ -20,6 +20,7 @@ const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
       onFocus,
       onMouseDown,
       onPointerDown,
+      required,
       ...props
     },
     ref
@@ -53,12 +54,14 @@ const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
         {label && (
           <label htmlFor={inputId} className="block text-sm font-medium text-gray-700 mb-1">
             {label}
+            {required ? <span className="text-red-600"> *</span> : null}
           </label>
         )}
         <input
           type="date"
           id={inputId}
           ref={ref}
+          required={required}
           className={cn(
             'flex h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm ring-offset-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
             DATE_INPUT_PICKER_CLASS,

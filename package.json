@@ -5,7 +5,7 @@
   "scripts": {
     "clean": "npx --yes rimraf@5 .next",
     "dev": "next dev --turbopack",
-    "dev:webpack": "next dev",
+    "dev:webpack": "powershell -NoProfile -Command \"$env:USE_WEBPACK_DEV='1'; npx next dev\"",
     "dev:turbo": "next dev --turbopack",
     "dev:clean": "npm run clean && npm run dev",
     "dev:fresh": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-fresh.ps1",

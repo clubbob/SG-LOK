@@ -1,3 +1,5 @@
+import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
+
 export const VALVE_MATERIAL_RECEIPTS_COLLECTION = 'valveMaterialReceipts';
 export const VALVE_MATERIAL_STOCK_BALANCES_COLLECTION = 'valveMaterialStockBalances';
 export const VALVE_MATERIAL_CATEGORIES_COLLECTION = 'valveMaterialCategories';
@@ -24,3 +26,33 @@ export type ValveMaterialCategory = {
 
 export const valveMaterialSelectClassName =
   'flex h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 ring-offset-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500';
+
+export {
+  VALVE_MATERIAL_CATEGORY_FIELD_LABELS,
+  VALVE_MATERIAL_CATEGORY_TABLE_HEADERS,
+  valveMaterialSelectParentFirstMessage,
+  valveMaterialSelectRequiredMessage,
+} from '@/lib/valve/valveMaterialUi';
+
+/** 2차 목록 정렬 (DB 라벨 Body, Insert… 순 — 표시만) */
+export function valveMaterialPartTypeOrder(primaryLabel: string): string[] {
+  const L = assemblySecondaryLabels(primaryLabel);
+  return [L.body, L.insert, L.stem, L.handle];
+}
+
+export function sortValveMaterialPartCategories(
+  primaryLabel: string,
+  items: ValveMaterialCategory[]
+): ValveMaterialCategory[] {
+  const order = valveMaterialPartTypeOrder(primaryLabel);
+  return [...items].sort((a, b) => {
+    const ia = order.indexOf(a.label);
+    const ib = order.indexOf(b.label);
+    if (ia === -1 && ib === -1) {
+      return a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'ko');
+    }
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib || a.sortOrder - b.sortOrder;
+  });
+}

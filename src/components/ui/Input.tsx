@@ -13,7 +13,21 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
   (
-    { className, type, label, error, helperText, warning, id, onClick, onFocus, onMouseDown, onPointerDown, ...props },
+    {
+      className,
+      type,
+      label,
+      error,
+      helperText,
+      warning,
+      id,
+      required,
+      onClick,
+      onFocus,
+      onMouseDown,
+      onPointerDown,
+      ...props
+    },
     ref
   ) => {
     const generatedId = useId();
@@ -54,6 +68,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             className="block text-sm font-medium text-gray-700 mb-1"
           >
             {label}
+            {required ? <span className="text-red-600"> *</span> : null}
           </label>
         )}
         <input
@@ -66,6 +81,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           )}
           ref={ref}
           id={inputId}
+          required={required}
           {...props}
           onPointerDown={isDate ? handlePointerDown : onPointerDown}
           onMouseDown={isDate ? handleMouseDown : onMouseDown}

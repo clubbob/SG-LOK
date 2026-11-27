@@ -286,6 +286,13 @@ export default function Header() {
                       >
                         자재 재고 현황
                       </Link>
+                      <Link
+                        href="/valve/assembly-schedule-status"
+                        onClick={() => setIsValveMenuOpen(false)}
+                        className="block px-4 py-2 text-sm text-gray-800 hover:bg-gray-50 hover:text-blue-600 hover:font-semibold"
+                      >
+                        조립 일정 현황
+                      </Link>
                     </div>
                   </div>
                 )}
@@ -685,6 +692,17 @@ export default function Header() {
                 onClick={() => setIsMobileMenuOpen(false)}
               >
                 자재 재고 현황
+              </Link>
+              <Link
+                href="/valve/assembly-schedule-status"
+                className={`mx-2 px-4 py-2.5 rounded-lg text-[15px] font-medium transition-colors ${
+                  isActivePath('/valve/assembly-schedule-status')
+                    ? 'bg-blue-700 text-white'
+                    : 'text-white/95 hover:bg-blue-600'
+                }`}
+                onClick={() => setIsMobileMenuOpen(false)}
+              >
+                조립 일정 현황
               </Link>
 
               <p className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-blue-100/90">성적서관리</p>

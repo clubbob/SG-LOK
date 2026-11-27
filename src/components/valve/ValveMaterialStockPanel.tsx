@@ -17,7 +17,17 @@ import {
   type ValveMaterialCategory,
 } from '@/lib/valve/valveMaterialCategory';
 import {
-  subscribeValveMaterialChildCategories,
+  categoryAssemblyFilterToStockOptions,
+  receiptLabelsToAssemblyColumns,
+  type CategoryAssemblyForm,
+} from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import {
+  assemblySecondaryLabels,
+  findSecondaryCategory,
+  sortedChildren,
+} from '@/lib/valve/valveAssemblySpec';
+import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
+import {
   subscribeValveMaterialPrimaryCategories,
   subscribeAllValveMaterialCategories,
 } from '@/lib/valve/valveMaterialCategoryClient';
@@ -34,6 +44,24 @@ import { parseValveMaterialStockBalanceDoc } from '@/lib/valve/valveMaterialStoc
 import { Button } from '@/components/ui';
 
 const STOCK_ITEMS_PER_PAGE = 10;
+
+const EMPTY_SPEC_FILTER = {
+  bodyCategoryId: '',
+  insertCategoryId: '',
+  stemCategoryId: '',
+  handleCategoryId: '',
+  handleColorCategoryId: '',
+} as const;
+
+type StockAssemblyFilter = Pick<
+  CategoryAssemblyForm,
+  | 'primaryCategoryId'
+  | 'bodyCategoryId'
+  | 'insertCategoryId'
+  | 'stemCategoryId'
+  | 'handleCategoryId'
+  | 'handleColorCategoryId'
+>;
 
 type ValveMaterialStockPanelProps = {
   /** 관리자 레이아웃 — Firebase Admin 세션 준비 */
@@ -54,22 +82,56 @@ export function ValveMaterialStockPanel({
   const [stockRows, setStockRows] = useState<ValveMaterialStockRow[]>([]);
   const [categories, setCategories] = useState<ValveMaterialCategory[]>([]);
   const [primaryCategories, setPrimaryCategories] = useState<ValveMaterialCategory[]>([]);
-  const [filterPrimaryId, setFilterPrimaryId] = useState('');
-  const [filterSecondaryId, setFilterSecondaryId] = useState('');
-  const [filterTertiaryId, setFilterTertiaryId] = useState('');
-  const [filterQuaternaryId, setFilterQuaternaryId] = useState('');
-  const [secondaryCategories, setSecondaryCategories] = useState<ValveMaterialCategory[]>([]);
-  const [tertiaryCategories, setTertiaryCategories] = useState<ValveMaterialCategory[]>([]);
-  const [quaternaryCategories, setQuaternaryCategories] = useState<ValveMaterialCategory[]>([]);
+  const [assemblyFilter, setAssemblyFilter] = useState<StockAssemblyFilter>({
+    primaryCategoryId: '',
+    ...EMPTY_SPEC_FILTER,
+  });
   const [listPage, setListPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
   const refreshStockRef = useRef<(() => Promise<void>) | null>(null);
 
   const primarySkipsSecondary = useMemo(() => {
-    if (!filterPrimaryId) return false;
-    const label = primaryCategories.find((c) => c.id === filterPrimaryId)?.label ?? '';
+    if (!assemblyFilter.primaryCategoryId) return false;
+    const label =
+      primaryCategories.find((c) => c.id === assemblyFilter.primaryCategoryId)?.label ?? '';
     return valveMaterialPrimarySkipsSecondary(label);
-  }, [filterPrimaryId, primaryCategories]);
+  }, [assemblyFilter.primaryCategoryId, primaryCategories]);
+
+  const filterPrimaryLabel = useMemo(
+    () => primaryCategories.find((c) => c.id === assemblyFilter.primaryCategoryId)?.label ?? '',
+    [assemblyFilter.primaryCategoryId, primaryCategories]
+  );
+
+  const assemblySecLabels = useMemo(() => assemblySecondaryLabels(filterPrimaryLabel), [filterPrimaryLabel]);
+
+  const bodyOptions = useMemo(() => {
+    if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
+    const sec = findSecondaryCategory(categories, assemblyFilter.primaryCategoryId, assemblySecLabels.body);
+    return sec ? sortedChildren(categories, sec.id) : [];
+  }, [assemblyFilter.primaryCategoryId, assemblySecLabels.body, categories, primarySkipsSecondary]);
+
+  const insertOptions = useMemo(() => {
+    if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
+    const sec = findSecondaryCategory(categories, assemblyFilter.primaryCategoryId, assemblySecLabels.insert);
+    return sec ? sortedChildren(categories, sec.id) : [];
+  }, [assemblyFilter.primaryCategoryId, assemblySecLabels.insert, categories, primarySkipsSecondary]);
+
+  const stemOptions = useMemo(() => {
+    if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
+    const sec = findSecondaryCategory(categories, assemblyFilter.primaryCategoryId, assemblySecLabels.stem);
+    return sec ? sortedChildren(categories, sec.id) : [];
+  }, [assemblyFilter.primaryCategoryId, assemblySecLabels.stem, categories, primarySkipsSecondary]);
+
+  const handleOptions = useMemo(() => {
+    if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
+    const sec = findSecondaryCategory(categories, assemblyFilter.primaryCategoryId, assemblySecLabels.handle);
+    return sec ? sortedChildren(categories, sec.id) : [];
+  }, [assemblyFilter.primaryCategoryId, assemblySecLabels.handle, categories, primarySkipsSecondary]);
+
+  const handleColorOptions = useMemo(() => {
+    if (!assemblyFilter.handleCategoryId) return [];
+    return sortedChildren(categories, assemblyFilter.handleCategoryId);
+  }, [assemblyFilter.handleCategoryId, categories]);
 
   useEffect(() => {
     let unsubBalances = () => {};
@@ -254,44 +316,19 @@ export function ValveMaterialStockPanel({
     onRefreshingChange?.(refreshing);
   }, [refreshing, onRefreshingChange]);
 
-  useEffect(() => {
-    if (!filterPrimaryId || primarySkipsSecondary) {
-      setSecondaryCategories([]);
-      return () => {};
-    }
-    return subscribeValveMaterialChildCategories(filterPrimaryId, setSecondaryCategories);
-  }, [filterPrimaryId, primarySkipsSecondary]);
-
-  useEffect(() => {
-    if (!filterSecondaryId) {
-      setTertiaryCategories([]);
-      return () => {};
-    }
-    return subscribeValveMaterialChildCategories(filterSecondaryId, setTertiaryCategories);
-  }, [filterSecondaryId]);
-
-  useEffect(() => {
-    if (!filterTertiaryId) {
-      setQuaternaryCategories([]);
-      return () => {};
-    }
-    return subscribeValveMaterialChildCategories(filterTertiaryId, setQuaternaryCategories);
-  }, [filterTertiaryId]);
-
   const sortedStockRows = useMemo(
     () => sortValveMaterialStockRows(stockRows, categories),
     [stockRows, categories]
   );
 
+  const stockFilterOptions = useMemo(
+    () => categoryAssemblyFilterToStockOptions(assemblyFilter, categories, primarySkipsSecondary),
+    [assemblyFilter, categories, primarySkipsSecondary]
+  );
+
   const visibleRows = useMemo(
-    () =>
-      filterValveMaterialStockRows(sortedStockRows, {
-        primaryCategoryId: filterPrimaryId || undefined,
-        secondaryCategoryId: filterSecondaryId || undefined,
-        tertiaryCategoryId: filterTertiaryId || undefined,
-        quaternaryCategoryId: filterQuaternaryId || undefined,
-      }),
-    [sortedStockRows, filterPrimaryId, filterSecondaryId, filterTertiaryId, filterQuaternaryId]
+    () => filterValveMaterialStockRows(sortedStockRows, stockFilterOptions),
+    [sortedStockRows, stockFilterOptions]
   );
 
   const summary = useMemo(() => summarizeValveMaterialStock(visibleRows), [visibleRows]);
@@ -312,7 +349,7 @@ export function ValveMaterialStockPanel({
 
   useEffect(() => {
     setListPage(1);
-  }, [filterPrimaryId, filterSecondaryId, filterTertiaryId, filterQuaternaryId]);
+  }, [assemblyFilter]);
 
   return (
     <div className="space-y-6">
@@ -350,19 +387,20 @@ export function ValveMaterialStockPanel({
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6">
         <div className="mb-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-4 gap-4 items-end">
+          <p className="mb-3 text-sm text-gray-600">조립 일정과 동일한 품목 기준 현재고입니다.</p>
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <div>
-              <label htmlFor="stock-primary-filter" className="block text-sm font-medium text-gray-700 mb-1">
-                1차 카테고리
+              <label htmlFor="stock-primary-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                {VALVE_ASSEMBLY_FORM_LABELS.valveType}
               </label>
               <select
                 id="stock-primary-filter"
-                value={filterPrimaryId}
+                value={assemblyFilter.primaryCategoryId}
                 onChange={(e) => {
-                  setFilterPrimaryId(e.target.value);
-                  setFilterSecondaryId('');
-                  setFilterTertiaryId('');
-                  setFilterQuaternaryId('');
+                  setAssemblyFilter({
+                    primaryCategoryId: e.target.value,
+                    ...EMPTY_SPEC_FILTER,
+                  });
                 }}
                 className={valveMaterialSelectClassName}
               >
@@ -378,71 +416,145 @@ export function ValveMaterialStockPanel({
             {!primarySkipsSecondary && (
               <>
                 <div>
-                  <label htmlFor="stock-secondary-filter" className="block text-sm font-medium text-gray-700 mb-1">
-                    2차 카테고리
+                  <label htmlFor="stock-body-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.body}
                   </label>
                   <select
-                    id="stock-secondary-filter"
-                    value={filterSecondaryId}
-                    onChange={(e) => {
-                      setFilterSecondaryId(e.target.value);
-                      setFilterTertiaryId('');
-                      setFilterQuaternaryId('');
-                    }}
+                    id="stock-body-filter"
+                    value={assemblyFilter.bodyCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        bodyCategoryId: e.target.value,
+                      }))
+                    }
                     className={valveMaterialSelectClassName}
-                    disabled={!filterPrimaryId}
+                    disabled={!assemblyFilter.primaryCategoryId}
                   >
                     <option value="">
-                      {!filterPrimaryId ? '1차를 먼저 선택' : '전체'}
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : '전체'}
                     </option>
-                    {secondaryCategories.map((cat) => (
+                    {bodyOptions.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.label}
                       </option>
                     ))}
                   </select>
                 </div>
-
                 <div>
-                  <label htmlFor="stock-tertiary-filter" className="block text-sm font-medium text-gray-700 mb-1">
-                    3차 카테고리
+                  <label htmlFor="stock-insert-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.insert}
                   </label>
                   <select
-                    id="stock-tertiary-filter"
-                    value={filterTertiaryId}
-                    onChange={(e) => {
-                      setFilterTertiaryId(e.target.value);
-                      setFilterQuaternaryId('');
-                    }}
+                    id="stock-insert-filter"
+                    value={assemblyFilter.insertCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        insertCategoryId: e.target.value,
+                      }))
+                    }
                     className={valveMaterialSelectClassName}
-                    disabled={!filterSecondaryId}
+                    disabled={!assemblyFilter.primaryCategoryId}
                   >
                     <option value="">
-                      {!filterSecondaryId ? '2차를 먼저 선택' : '전체'}
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : '전체'}
                     </option>
-                    {tertiaryCategories.map((cat) => (
+                    {insertOptions.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.label}
                       </option>
                     ))}
                   </select>
                 </div>
-
                 <div>
-                  <label htmlFor="stock-quaternary-filter" className="block text-sm font-medium text-gray-700 mb-1">
-                    4차 카테고리
+                  <label htmlFor="stock-stem-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.stem}
                   </label>
                   <select
-                    id="stock-quaternary-filter"
-                    value={filterQuaternaryId}
-                    onChange={(e) => setFilterQuaternaryId(e.target.value)}
+                    id="stock-stem-filter"
+                    value={assemblyFilter.stemCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        stemCategoryId: e.target.value,
+                      }))
+                    }
                     className={valveMaterialSelectClassName}
-                    disabled={!filterTertiaryId}
+                    disabled={!assemblyFilter.primaryCategoryId}
                   >
                     <option value="">
-                      {!filterTertiaryId ? '3차를 먼저 선택' : '전체'}
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : '전체'}
                     </option>
-                    {quaternaryCategories.map((cat) => (
+                    {stemOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="stock-handle-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.handle}
+                  </label>
+                  <select
+                    id="stock-handle-filter"
+                    value={assemblyFilter.handleCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        handleCategoryId: e.target.value,
+                        handleColorCategoryId:
+                          e.target.value && e.target.value === prev.handleCategoryId
+                            ? prev.handleColorCategoryId
+                            : '',
+                      }))
+                    }
+                    className={valveMaterialSelectClassName}
+                    disabled={!assemblyFilter.primaryCategoryId}
+                  >
+                    <option value="">
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : '전체'}
+                    </option>
+                    {handleOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="stock-color-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.color}
+                  </label>
+                  <select
+                    id="stock-color-filter"
+                    value={assemblyFilter.handleColorCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        handleColorCategoryId: e.target.value,
+                      }))
+                    }
+                    className={valveMaterialSelectClassName}
+                    disabled={!assemblyFilter.primaryCategoryId || !assemblyFilter.handleCategoryId}
+                  >
+                    <option value="">
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : !assemblyFilter.handleCategoryId
+                          ? `${VALVE_ASSEMBLY_FORM_LABELS.handle}을 먼저 선택`
+                          : '전체'}
+                    </option>
+                    {handleColorOptions.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.label}
                       </option>
@@ -479,10 +591,24 @@ export function ValveMaterialStockPanel({
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">No.</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">1차</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">2차</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">3차</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">4차</th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.body}
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.insert}
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.stem}
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.handle}
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.color}
+                  </th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">입고</th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">출고</th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">현재고</th>
@@ -491,19 +617,21 @@ export function ValveMaterialStockPanel({
               <tbody className="divide-y divide-gray-100">
                 {pagedRows.map((row, index) => {
                   const no = visibleRows.length - ((effectivePage - 1) * STOCK_ITEMS_PER_PAGE + index);
+                  const cols = receiptLabelsToAssemblyColumns(
+                    row.primaryCategory,
+                    row.secondaryCategory,
+                    row.tertiaryCategory,
+                    row.quaternaryCategory
+                  );
                   return (
                     <tr key={row.key} className="hover:bg-gray-50">
                       <td className="px-4 py-3 text-gray-900 tabular-nums">{no}</td>
-                      <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{row.primaryCategory}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
-                        {row.secondaryCategory || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
-                        {row.tertiaryCategory || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
-                        {row.quaternaryCategory || '—'}
-                      </td>
+                      <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.body || '—'}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.insert || '—'}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || '—'}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.handle || '—'}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || '—'}</td>
                       <td className="px-4 py-3 text-right text-gray-900 tabular-nums">
                         {row.inboundTotal.toLocaleString()}
                       </td>

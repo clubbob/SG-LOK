@@ -7,11 +7,14 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  /**
-   * Windows(백신·OneDrive·파일 잠금)에서 webpack dev 시 HMR/청크 쓰기가 UNKNOWN(-4094)로
-   * 실패하는 경우가 있습니다. 기본은 `npm run dev`(Turbopack). webpack은 `npm run dev:webpack`.
-   */
-  webpack: (config, { dev }) => {
+};
+
+/**
+ * `npm run dev:webpack` 만 적용. 기본 `npm run dev`(Turbopack)에서는 webpack 훅을 넣지 않아
+ * "Webpack is configured while Turbopack is not" 경고를 피합니다.
+ */
+if (process.env.USE_WEBPACK_DEV === "1") {
+  nextConfig.webpack = (config, { dev }) => {
     if (dev && process.platform === "win32") {
       config.watchOptions = {
         ...config.watchOptions,
@@ -21,7 +24,7 @@ const nextConfig: NextConfig = {
       };
     }
     return config;
-  },
-};
+  };
+}
 
 export default nextConfig;

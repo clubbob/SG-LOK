@@ -1,7 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, getDocs, onSnapshot, query } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  increment,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  writeBatch,
+} from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import {
   ensureFirebaseAuthForAdmin,
@@ -11,6 +20,7 @@ import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines'
 import { getPaginationPageNumbers } from '@/lib/pagination';
 import { readResponseJsonSafe } from '@/lib/utils';
 import {
+  VALVE_MATERIAL_MOVEMENT_ADJUST,
   VALVE_MATERIAL_RECEIPTS_COLLECTION,
   VALVE_MATERIAL_STOCK_BALANCES_COLLECTION,
   valveMaterialSelectClassName,
@@ -37,11 +47,21 @@ import {
   filterValveMaterialStockRows,
   parseValveMaterialReceiptDocForStock,
   sortValveMaterialStockRows,
-  summarizeValveMaterialStock,
+  valveMaterialStockAdjustmentNet,
   type ValveMaterialStockRow,
 } from '@/lib/valve/valveMaterialStock';
-import { parseValveMaterialStockBalanceDoc } from '@/lib/valve/valveMaterialStockBalance';
-import { Button } from '@/components/ui';
+import {
+  buildPathKeyFromReceipt,
+  movementDeltaQuantity,
+  parseValveMaterialStockBalanceDoc,
+  receiptForStockFromSubmit,
+  valveMaterialStockBalanceDocId,
+  valveMaterialStockBalanceMetaFields,
+  valveMaterialStockRowToBalanceMeta,
+} from '@/lib/valve/valveMaterialStockBalance';
+import { toLocalDateInputValue } from '@/lib/dateInput';
+import { ValveMaterialAdjustHistorySection } from '@/components/valve/ValveMaterialAdjustHistorySection';
+import { Button, DateInput, Input } from '@/components/ui';
 
 const STOCK_ITEMS_PER_PAGE = 10;
 
@@ -88,7 +108,99 @@ export function ValveMaterialStockPanel({
   });
   const [listPage, setListPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
+  const [adjustTarget, setAdjustTarget] = useState<ValveMaterialStockRow | null>(null);
+  const [adjustActualStock, setAdjustActualStock] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjustReceivedOn, setAdjustReceivedOn] = useState(() => toLocalDateInputValue());
+  const [adjustSaving, setAdjustSaving] = useState(false);
+  const [adjustError, setAdjustError] = useState('');
   const refreshStockRef = useRef<(() => Promise<void>) | null>(null);
+
+  const openAdjustModal = (row: ValveMaterialStockRow) => {
+    setAdjustTarget(row);
+    setAdjustActualStock(String(row.balance));
+    setAdjustReason('');
+    setAdjustReceivedOn(toLocalDateInputValue());
+    setAdjustError('');
+  };
+
+  const closeAdjustModal = () => {
+    setAdjustTarget(null);
+    setAdjustError('');
+  };
+
+  const handleSaveAdjust = async () => {
+    if (!adjustTarget) return;
+    const reason = adjustReason.trim();
+    if (!reason) {
+      setAdjustError('조정 사유를 입력해 주세요.');
+      return;
+    }
+    if (!adjustReceivedOn.trim()) {
+      setAdjustError('조정일을 입력해 주세요.');
+      return;
+    }
+    const actual = Number.parseInt(adjustActualStock, 10);
+    if (!Number.isInteger(actual) || actual < 0) {
+      setAdjustError('실물 재고는 0 이상의 정수로 입력해 주세요.');
+      return;
+    }
+    const balanceDelta = actual - adjustTarget.balance;
+    if (balanceDelta === 0) {
+      setAdjustError('시스템 재고와 실물 재고가 같습니다. 변경할 수 없습니다.');
+      return;
+    }
+
+    setAdjustSaving(true);
+    setAdjustError('');
+    try {
+      await ensureFirebaseAuthForAdmin();
+      const stockMeta = valveMaterialStockRowToBalanceMeta(adjustTarget);
+      const qty = Math.abs(balanceDelta);
+      const stockReceipt = receiptForStockFromSubmit(VALVE_MATERIAL_MOVEMENT_ADJUST, stockMeta, qty);
+      const pathKey = buildPathKeyFromReceipt(stockReceipt);
+      const balanceDocId = valveMaterialStockBalanceDocId(pathKey);
+      const deltas = movementDeltaQuantity(VALVE_MATERIAL_MOVEMENT_ADJUST, qty, balanceDelta);
+
+      const batch = writeBatch(db);
+      const receiptRef = doc(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
+      const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
+
+      batch.set(receiptRef, {
+        movementType: VALVE_MATERIAL_MOVEMENT_ADJUST,
+        ...stockMeta,
+        receivedOn: adjustReceivedOn.trim(),
+        quantity: qty,
+        balanceDelta,
+        balanceBefore: adjustTarget.balance,
+        balanceAfter: actual,
+        memo: reason,
+        createdAt: serverTimestamp(),
+        createdBy: auth.currentUser?.uid ?? 'admin',
+      });
+
+      batch.set(
+        balanceRef,
+        {
+          ...valveMaterialStockBalanceMetaFields(stockReceipt, pathKey),
+          inboundTotal: increment(deltas.inbound),
+          outboundTotal: increment(deltas.outbound),
+          balance: increment(deltas.balance),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await batch.commit();
+      closeAdjustModal();
+      await refreshStockRef.current?.();
+    } catch (e) {
+      console.error('재고 조정 오류:', e);
+      setAdjustError('조정 저장에 실패했습니다. Firestore 규칙을 확인해 주세요.');
+    } finally {
+      setAdjustSaving(false);
+    }
+  };
 
   const primarySkipsSecondary = useMemo(() => {
     if (!assemblyFilter.primaryCategoryId) return false;
@@ -331,8 +443,6 @@ export function ValveMaterialStockPanel({
     [sortedStockRows, stockFilterOptions]
   );
 
-  const summary = useMemo(() => summarizeValveMaterialStock(visibleRows), [visibleRows]);
-
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / STOCK_ITEMS_PER_PAGE));
   const effectivePage = Math.min(listPage, totalPages);
 
@@ -353,38 +463,6 @@ export function ValveMaterialStockPanel({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">품목 수</p>
-          <p className="mt-1 text-2xl font-bold text-gray-900 tabular-nums">{summary.skuCount}</p>
-        </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">입고 합계</p>
-          <p className="mt-1 text-2xl font-bold text-gray-900 tabular-nums">
-            {summary.inboundTotal.toLocaleString()}
-          </p>
-        </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">출고 합계</p>
-          <p className="mt-1 text-2xl font-bold text-gray-900 tabular-nums">
-            {summary.outboundTotal.toLocaleString()}
-          </p>
-        </div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">현재고 합계 (현재 시점)</p>
-          <p
-            className={`mt-1 text-2xl font-bold tabular-nums ${
-              summary.balanceTotal < 0 ? 'text-red-600' : 'text-blue-700'
-            }`}
-          >
-            {summary.balanceTotal.toLocaleString()}
-          </p>
-          {summary.negativeSkuCount > 0 && (
-            <p className="mt-1 text-xs text-red-600">마이너스 품목 {summary.negativeSkuCount}건</p>
-          )}
-        </div>
-      </div>
-
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6">
         <div className="mb-4">
           <p className="mb-3 text-sm text-gray-600">조립 일정과 동일한 품목 기준 현재고입니다.</p>
@@ -611,12 +689,17 @@ export function ValveMaterialStockPanel({
                   </th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">입고</th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">출고</th>
+                  <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">조정합계</th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">현재고</th>
+                  {forAdmin && (
+                    <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">재고조정</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {pagedRows.map((row, index) => {
                   const no = visibleRows.length - ((effectivePage - 1) * STOCK_ITEMS_PER_PAGE + index);
+                  const adjustmentNet = valveMaterialStockAdjustmentNet(row);
                   const cols = receiptLabelsToAssemblyColumns(
                     row.primaryCategory,
                     row.secondaryCategory,
@@ -639,17 +722,95 @@ export function ValveMaterialStockPanel({
                         {row.outboundTotal.toLocaleString()}
                       </td>
                       <td
+                        className={`px-4 py-3 text-right tabular-nums ${
+                          adjustmentNet > 0
+                            ? 'text-blue-700'
+                            : adjustmentNet < 0
+                              ? 'text-red-600'
+                              : 'text-gray-500'
+                        }`}
+                      >
+                        {adjustmentNet === 0
+                          ? '0'
+                          : adjustmentNet > 0
+                            ? `+${adjustmentNet.toLocaleString()}`
+                            : adjustmentNet.toLocaleString()}
+                      </td>
+                      <td
                         className={`px-4 py-3 text-right font-medium tabular-nums ${
                           row.balance < 0 ? 'text-red-600' : row.balance === 0 ? 'text-gray-500' : 'text-blue-700'
                         }`}
                       >
                         {row.balance.toLocaleString()}
                       </td>
+                      {forAdmin && (
+                        <td className="px-4 py-3 text-right">
+                          <Button type="button" variant="outline" size="sm" onClick={() => openAdjustModal(row)}>
+                            조정
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {forAdmin && adjustTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+            <div className="w-full max-w-md rounded-lg bg-white shadow-xl">
+              <div className="border-b border-gray-200 px-5 py-4">
+                <h3 className="text-lg font-semibold text-gray-900">재고 조정</h3>
+                <p className="mt-1 text-sm text-gray-600">
+                  {receiptLabelsToAssemblyColumns(
+                    adjustTarget.primaryCategory,
+                    adjustTarget.secondaryCategory,
+                    adjustTarget.tertiaryCategory,
+                    adjustTarget.quaternaryCategory
+                  ).valveType}{' '}
+                  · 시스템 현재고 {adjustTarget.balance.toLocaleString()}
+                </p>
+              </div>
+              <div className="space-y-4 px-5 py-4">
+                <DateInput
+                  label="조정일"
+                  value={adjustReceivedOn}
+                  onChange={(e) => setAdjustReceivedOn(e.target.value)}
+                  required
+                />
+                <Input
+                  label="실물 재고"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={adjustActualStock}
+                  onChange={(e) => setAdjustActualStock(e.target.value)}
+                  required
+                />
+                <Input
+                  label="조정 사유"
+                  value={adjustReason}
+                  onChange={(e) => setAdjustReason(e.target.value)}
+                  placeholder="예: 실사 차이 보정"
+                  required
+                />
+                {adjustError && (
+                  <p className="text-sm text-red-600" role="alert">
+                    {adjustError}
+                  </p>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+                <Button type="button" variant="secondary" disabled={adjustSaving} onClick={closeAdjustModal}>
+                  취소
+                </Button>
+                <Button type="button" disabled={adjustSaving} onClick={() => void handleSaveAdjust()}>
+                  {adjustSaving ? '저장 중…' : '저장'}
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -707,6 +868,8 @@ export function ValveMaterialStockPanel({
           </div>
         )}
       </div>
+
+      <ValveMaterialAdjustHistorySection forAdmin={forAdmin} stockFilter={stockFilterOptions} />
     </div>
   );
 }

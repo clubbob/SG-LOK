@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   collection,
@@ -17,9 +18,11 @@ import { auth, db } from '@/lib/firebase';
 import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
 import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
 import { getPaginationPageNumbers } from '@/lib/pagination';
+import { formatYmdDateLabel, toLocalDateInputValue } from '@/lib/dateInput';
 import { formatDateTime24, readResponseJsonSafe } from '@/lib/utils';
 import { Button, DateInput, Input } from '@/components/ui';
 import {
+  VALVE_MATERIAL_MOVEMENT_ADJUST,
   VALVE_MATERIAL_MOVEMENT_IN,
   VALVE_MATERIAL_MOVEMENT_OUT,
   VALVE_MATERIAL_RECEIPTS_COLLECTION,
@@ -29,11 +32,11 @@ import {
   type ValveMaterialMovementType,
 } from '@/lib/valve/valveMaterialCategory';
 import {
-  categoryAssemblyReceiptLeafId,
+  categoryAssemblyFormDisplayColumns,
+  categoryAssemblyReceiptSubmitLeaf,
   categoryReceiptPathFromLeaf,
-  countAssemblyReceiptBranches,
   EMPTY_CATEGORY_ASSEMBLY_FORM,
-  receiptLabelsToAssemblyColumns,
+  type CategoryAssemblyColumns,
   type CategoryAssemblyForm,
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import {
@@ -53,34 +56,30 @@ import {
   subscribeValveMaterialPrimaryCategories,
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
-import { receiptOnInDateRange } from '@/lib/valve/valveMaterialReceiptList';
+import {
+  groupValveMaterialReceiptListRows,
+  parseValveMaterialReceiptSourceRow,
+  receiptOnInDateRange,
+  type ValveMaterialReceiptSourceRow,
+} from '@/lib/valve/valveMaterialReceiptList';
 type RegistrationTab = typeof VALVE_MATERIAL_MOVEMENT_IN | typeof VALVE_MATERIAL_MOVEMENT_OUT;
+type HistoryTab =
+  | typeof VALVE_MATERIAL_MOVEMENT_IN
+  | typeof VALVE_MATERIAL_MOVEMENT_OUT
+  | typeof VALVE_MATERIAL_MOVEMENT_ADJUST;
 
-type ReceiptRow = {
-  id: string;
-  movementType: ValveMaterialMovementType;
-  primaryCategory: string;
-  secondaryCategory: string;
-  tertiaryCategory: string;
-  quaternaryCategory: string;
-  receivedOn: string;
-  quantity: number;
-  memo: string;
-  createdAtText: string;
-};
+const HISTORY_TABS: { id: HistoryTab; label: string }[] = [
+  { id: VALVE_MATERIAL_MOVEMENT_IN, label: '입고 내역' },
+  { id: VALVE_MATERIAL_MOVEMENT_OUT, label: '출고 내역' },
+  { id: VALVE_MATERIAL_MOVEMENT_ADJUST, label: '조정 내역' },
+];
+
+type ReceiptRow = ValveMaterialReceiptSourceRow;
 
 const REGISTRATION_TABS: { id: RegistrationTab; label: string }[] = [
   { id: VALVE_MATERIAL_MOVEMENT_IN, label: '입고 등록' },
   { id: VALVE_MATERIAL_MOVEMENT_OUT, label: '출고 등록' },
 ];
-
-function todayDateInputValue(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
 
 const EMPTY_SPEC_FIELDS = {
   bodyCategoryId: '',
@@ -96,12 +95,14 @@ type MaterialReceiptForm = CategoryAssemblyForm & {
   memo: string;
 };
 
-const EMPTY_FORM: MaterialReceiptForm = {
-  ...EMPTY_CATEGORY_ASSEMBLY_FORM,
-  receivedOn: todayDateInputValue(),
-  quantity: '',
-  memo: '',
-};
+function createEmptyMaterialReceiptForm(): MaterialReceiptForm {
+  return {
+    ...EMPTY_CATEGORY_ASSEMBLY_FORM,
+    receivedOn: toLocalDateInputValue(),
+    quantity: '',
+    memo: '',
+  };
+}
 
 function categoryLabel(items: ValveMaterialCategory[], id: string): string {
   return items.find((c) => c.id === id)?.label ?? '';
@@ -110,7 +111,8 @@ function categoryLabel(items: ValveMaterialCategory[], id: string): string {
 const RECEIPT_ITEMS_PER_PAGE = 10;
 
 export default function AdminValveMaterialsPage() {
-  const [form, setForm] = useState(EMPTY_FORM);
+  const searchParams = useSearchParams();
+  const [form, setForm] = useState<MaterialReceiptForm>(createEmptyMaterialReceiptForm);
   const [primaryCategories, setPrimaryCategories] = useState<ValveMaterialCategory[]>([]);
   const [allCategories, setAllCategories] = useState<ValveMaterialCategory[]>([]);
   const [rows, setRows] = useState<ReceiptRow[]>([]);
@@ -122,14 +124,26 @@ export default function AdminValveMaterialsPage() {
   const [success, setSuccess] = useState('');
   const [categoryNotice, setCategoryNotice] = useState('');
   const [registrationTab, setRegistrationTab] = useState<RegistrationTab>(VALVE_MATERIAL_MOVEMENT_IN);
+  const [historyTab, setHistoryTab] = useState<HistoryTab>(VALVE_MATERIAL_MOVEMENT_IN);
   const [inListPage, setInListPage] = useState(1);
   const [outListPage, setOutListPage] = useState(1);
+  const [adjustListPage, setAdjustListPage] = useState(1);
   const [inHistoryFrom, setInHistoryFrom] = useState('');
   const [inHistoryTo, setInHistoryTo] = useState('');
   const [outHistoryFrom, setOutHistoryFrom] = useState('');
   const [outHistoryTo, setOutHistoryTo] = useState('');
+  const [adjustHistoryFrom, setAdjustHistoryFrom] = useState('');
+  const [adjustHistoryTo, setAdjustHistoryTo] = useState('');
 
   const isInboundTab = registrationTab === VALVE_MATERIAL_MOVEMENT_IN;
+  const isAdjustHistory = historyTab === VALVE_MATERIAL_MOVEMENT_ADJUST;
+  const isInboundHistory = historyTab === VALVE_MATERIAL_MOVEMENT_IN;
+
+  useEffect(() => {
+    if (searchParams.get('history') === 'adjust') {
+      setHistoryTab(VALVE_MATERIAL_MOVEMENT_ADJUST);
+    }
+  }, [searchParams]);
 
   const primarySkipsSecondary = useMemo(() => {
     if (!form.primaryCategoryId) return false;
@@ -172,17 +186,6 @@ export default function AdminValveMaterialsPage() {
     if (!form.handleCategoryId) return [];
     return sortedChildren(allCategories, form.handleCategoryId);
   }, [allCategories, form.handleCategoryId]);
-
-  const handleReceiptBranchOnly = useMemo(
-    () =>
-      Boolean(
-        form.handleCategoryId &&
-          !form.bodyCategoryId &&
-          !form.insertCategoryId &&
-          !form.stemCategoryId
-      ),
-    [form.bodyCategoryId, form.handleCategoryId, form.insertCategoryId, form.stemCategoryId]
-  );
 
   useEffect(() => {
     let unsubPrimary = () => {};
@@ -241,26 +244,11 @@ export default function AdminValveMaterialsPage() {
             const data = docSnap.data() as Record<string, unknown>;
             const createdAt = data.createdAt as Timestamp | undefined;
             const createdAtDate = createdAt?.toDate?.() ?? null;
-            const movementRaw = String(data.movementType ?? VALVE_MATERIAL_MOVEMENT_IN);
-            const movementType: ValveMaterialMovementType =
-              movementRaw === VALVE_MATERIAL_MOVEMENT_OUT
-                ? VALVE_MATERIAL_MOVEMENT_OUT
-                : VALVE_MATERIAL_MOVEMENT_IN;
-            return {
-              id: docSnap.id,
-              movementType,
-              primaryCategory: String(data.primaryCategory ?? '').trim() || '—',
-              secondaryCategory: String(data.secondaryCategory ?? '').trim(),
-              tertiaryCategory: String(data.tertiaryCategory ?? '').trim(),
-              quaternaryCategory: String(data.quaternaryCategory ?? '').trim(),
-              receivedOn: String(data.receivedOn ?? '-'),
-              quantity:
-                typeof data.quantity === 'number' && Number.isFinite(data.quantity)
-                  ? data.quantity
-                  : 0,
-              memo: String(data.memo ?? '').trim(),
-              createdAtText: createdAtDate ? formatDateTime24(createdAtDate) : '-',
-            };
+            return parseValveMaterialReceiptSourceRow(
+              docSnap.id,
+              data,
+              createdAtDate ? formatDateTime24(createdAtDate) : '-'
+            );
           });
           setRows(next);
           setLoading(false);
@@ -285,6 +273,10 @@ export default function AdminValveMaterialsPage() {
     () => rows.filter((r) => r.movementType === VALVE_MATERIAL_MOVEMENT_OUT),
     [rows]
   );
+  const adjustRows = useMemo(
+    () => rows.filter((r) => r.movementType === VALVE_MATERIAL_MOVEMENT_ADJUST),
+    [rows]
+  );
   const filteredInRows = useMemo(
     () => inRows.filter((r) => receiptOnInDateRange(r.receivedOn, inHistoryFrom, inHistoryTo)),
     [inRows, inHistoryFrom, inHistoryTo]
@@ -293,15 +285,68 @@ export default function AdminValveMaterialsPage() {
     () => outRows.filter((r) => receiptOnInDateRange(r.receivedOn, outHistoryFrom, outHistoryTo)),
     [outRows, outHistoryFrom, outHistoryTo]
   );
-  const tabRows = isInboundTab ? inRows : outRows;
-  const listRows = isInboundTab ? filteredInRows : filteredOutRows;
-  const historyFrom = isInboundTab ? inHistoryFrom : outHistoryFrom;
-  const historyTo = isInboundTab ? inHistoryTo : outHistoryTo;
-  const setHistoryFrom = isInboundTab ? setInHistoryFrom : setOutHistoryFrom;
-  const setHistoryTo = isInboundTab ? setInHistoryTo : setOutHistoryTo;
+  const filteredAdjustRows = useMemo(
+    () => adjustRows.filter((r) => receiptOnInDateRange(r.receivedOn, adjustHistoryFrom, adjustHistoryTo)),
+    [adjustRows, adjustHistoryFrom, adjustHistoryTo]
+  );
+  const tabRows = isInboundHistory
+    ? inRows
+    : isAdjustHistory
+      ? adjustRows
+      : outRows;
+  const filteredSourceRows = isInboundHistory
+    ? filteredInRows
+    : isAdjustHistory
+      ? filteredAdjustRows
+      : filteredOutRows;
+  const groupedInRows = useMemo(
+    () => groupValveMaterialReceiptListRows(filteredInRows),
+    [filteredInRows]
+  );
+  const groupedOutRows = useMemo(
+    () => groupValveMaterialReceiptListRows(filteredOutRows),
+    [filteredOutRows]
+  );
+  const groupedAdjustRows = useMemo(
+    () => groupValveMaterialReceiptListRows(filteredAdjustRows),
+    [filteredAdjustRows]
+  );
+  const listRows = isInboundHistory
+    ? groupedInRows
+    : isAdjustHistory
+      ? groupedAdjustRows
+      : groupedOutRows;
+  const groupedTabRows = useMemo(
+    () => groupValveMaterialReceiptListRows(tabRows),
+    [tabRows]
+  );
+  const historyFrom = isInboundHistory
+    ? inHistoryFrom
+    : isAdjustHistory
+      ? adjustHistoryFrom
+      : outHistoryFrom;
+  const historyTo = isInboundHistory
+    ? inHistoryTo
+    : isAdjustHistory
+      ? adjustHistoryTo
+      : outHistoryTo;
+  const setHistoryFrom = isInboundHistory
+    ? setInHistoryFrom
+    : isAdjustHistory
+      ? setAdjustHistoryFrom
+      : setOutHistoryFrom;
+  const setHistoryTo = isInboundHistory
+    ? setInHistoryTo
+    : isAdjustHistory
+      ? setAdjustHistoryTo
+      : setOutHistoryTo;
   const historyPeriodActive = Boolean(historyFrom.trim() || historyTo.trim());
-  const listPage = isInboundTab ? inListPage : outListPage;
-  const setListPage = isInboundTab ? setInListPage : setOutListPage;
+  const listPage = isInboundHistory ? inListPage : isAdjustHistory ? adjustListPage : outListPage;
+  const setListPage = isInboundHistory
+    ? setInListPage
+    : isAdjustHistory
+      ? setAdjustListPage
+      : setOutListPage;
 
   const listTotalPages = Math.max(1, Math.ceil(listRows.length / RECEIPT_ITEMS_PER_PAGE));
   const listEffectivePage = Math.min(listPage, listTotalPages);
@@ -312,16 +357,22 @@ export default function AdminValveMaterialsPage() {
   }, [listRows, listEffectivePage]);
 
   useEffect(() => {
-    if (inListPage > Math.max(1, Math.ceil(filteredInRows.length / RECEIPT_ITEMS_PER_PAGE))) {
-      setInListPage(Math.max(1, Math.ceil(filteredInRows.length / RECEIPT_ITEMS_PER_PAGE)));
+    if (inListPage > Math.max(1, Math.ceil(groupedInRows.length / RECEIPT_ITEMS_PER_PAGE))) {
+      setInListPage(Math.max(1, Math.ceil(groupedInRows.length / RECEIPT_ITEMS_PER_PAGE)));
     }
-  }, [inListPage, filteredInRows.length]);
+  }, [inListPage, groupedInRows.length]);
 
   useEffect(() => {
-    if (outListPage > Math.max(1, Math.ceil(filteredOutRows.length / RECEIPT_ITEMS_PER_PAGE))) {
-      setOutListPage(Math.max(1, Math.ceil(filteredOutRows.length / RECEIPT_ITEMS_PER_PAGE)));
+    if (outListPage > Math.max(1, Math.ceil(groupedOutRows.length / RECEIPT_ITEMS_PER_PAGE))) {
+      setOutListPage(Math.max(1, Math.ceil(groupedOutRows.length / RECEIPT_ITEMS_PER_PAGE)));
     }
-  }, [outListPage, filteredOutRows.length]);
+  }, [outListPage, groupedOutRows.length]);
+
+  useEffect(() => {
+    if (adjustListPage > Math.max(1, Math.ceil(groupedAdjustRows.length / RECEIPT_ITEMS_PER_PAGE))) {
+      setAdjustListPage(Math.max(1, Math.ceil(groupedAdjustRows.length / RECEIPT_ITEMS_PER_PAGE)));
+    }
+  }, [adjustListPage, groupedAdjustRows.length]);
 
   useEffect(() => {
     setInListPage(1);
@@ -330,6 +381,10 @@ export default function AdminValveMaterialsPage() {
   useEffect(() => {
     setOutListPage(1);
   }, [outHistoryFrom, outHistoryTo]);
+
+  useEffect(() => {
+    setAdjustListPage(1);
+  }, [adjustHistoryFrom, adjustHistoryTo]);
 
   const handleSeedCategories = async (force: boolean) => {
     setSeeding(true);
@@ -409,28 +464,17 @@ export default function AdminValveMaterialsPage() {
       setError(`${VALVE_ASSEMBLY_FORM_LABELS.valveType}을 선택해 주세요.`);
       return;
     }
-    const branchCount = countAssemblyReceiptBranches(form);
-    if (!primarySkipsSecondary && branchCount === 0) {
-      setError('바디·인써트·스탬·핸들 중 입·출고할 품목을 선택하세요.');
-      return;
-    }
-    if (!primarySkipsSecondary && branchCount > 1) {
-      setError('입·출고는 바디·인써트·스탬·핸들 중 한 가지만 선택하세요.');
-      return;
-    }
-    const leafId = categoryAssemblyReceiptLeafId(form);
-    if (!primarySkipsSecondary && !leafId) {
-      setError('선택한 품목을 확인할 수 없습니다.');
-      return;
-    }
-    if (
-      !primarySkipsSecondary &&
-      handleReceiptBranchOnly &&
-      handleColorOptions.length > 0 &&
-      !form.handleColorCategoryId
-    ) {
-      setError(`${VALVE_ASSEMBLY_FORM_LABELS.color}을 선택해 주세요.`);
-      return;
+    let submitLeafId: string | null = null;
+    if (!primarySkipsSecondary) {
+      const resolved = categoryAssemblyReceiptSubmitLeaf(
+        form,
+        handleColorOptions.length > 0
+      );
+      if (!resolved.ok) {
+        setError(resolved.message);
+        return;
+      }
+      submitLeafId = resolved.leafId;
     }
     if (!form.receivedOn.trim()) {
       setError(isInboundTab ? '입고일을 입력해 주세요.' : '출고일을 입력해 주세요.');
@@ -457,15 +501,31 @@ export default function AdminValveMaterialsPage() {
           tertiaryCategory: '',
           quaternaryCategory: '',
         }
-      : categoryReceiptPathFromLeaf(allCategories, leafId!);
+      : categoryReceiptPathFromLeaf(allCategories, submitLeafId!);
+
     if (!path) {
       setError('선택한 품목 경로를 확인하지 못했습니다.');
       return;
     }
 
+    const displayAssembly = primarySkipsSecondary
+      ? null
+      : categoryAssemblyFormDisplayColumns(
+          form,
+          allCategories,
+          categoryLabel(primaryCategories, form.primaryCategoryId)
+        );
+
     setSaving(true);
     try {
       await ensureFirebaseAuthForAdmin();
+
+      const batch = writeBatch(db);
+      const inboundDelta = registrationTab === VALVE_MATERIAL_MOVEMENT_IN ? qty : 0;
+      const outboundDelta = registrationTab === VALVE_MATERIAL_MOVEMENT_OUT ? qty : 0;
+      const balanceDelta = inboundDelta - outboundDelta;
+      const receivedOn = form.receivedOn.trim();
+      const memo = form.memo.trim();
 
       const stockMeta = {
         primaryCategoryId: path.primaryCategoryId,
@@ -485,20 +545,16 @@ export default function AdminValveMaterialsPage() {
       const receiptRef = doc(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
       const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
 
-      const batch = writeBatch(db);
       batch.set(receiptRef, {
         movementType: registrationTab,
         ...stockMeta,
-        receivedOn: form.receivedOn.trim(),
+        receivedOn,
         quantity: qty,
-        memo: form.memo.trim(),
+        memo,
+        ...(displayAssembly ? { displayAssembly } : {}),
         createdAt: serverTimestamp(),
         createdBy: auth.currentUser?.uid ?? 'admin',
       });
-
-      const inboundDelta = registrationTab === VALVE_MATERIAL_MOVEMENT_IN ? qty : 0;
-      const outboundDelta = registrationTab === VALVE_MATERIAL_MOVEMENT_OUT ? qty : 0;
-      const balanceDelta = inboundDelta - outboundDelta;
 
       batch.set(
         balanceRef,
@@ -513,10 +569,7 @@ export default function AdminValveMaterialsPage() {
       );
 
       await batch.commit();
-      setForm({
-        ...EMPTY_FORM,
-        receivedOn: todayDateInputValue(),
-      });
+      setForm(createEmptyMaterialReceiptForm());
       setSuccess(isInboundTab ? '자재 입고를 등록했습니다.' : '자재 출고를 등록했습니다.');
       if (isInboundTab) {
         setInListPage(1);
@@ -582,6 +635,7 @@ export default function AdminValveMaterialsPage() {
                 aria-selected={selected}
                 onClick={() => {
                   setRegistrationTab(tab.id);
+                  setHistoryTab(tab.id);
                   setError('');
                   setSuccess('');
                 }}
@@ -606,8 +660,9 @@ export default function AdminValveMaterialsPage() {
             {isInboundTab ? '신규 입고' : '신규 출고'}
           </h2>
           <p className="mb-4 text-sm text-gray-600">
-            제품을 고른 뒤, 입·출고할 구성(바디·인써트·스탬·핸들) 중 <span className="font-medium">하나</span>만
-            선택하면 됩니다.
+            조립 일정과 같이 사양을 고릅니다. 입·출고·재고 반영은{' '}
+            <span className="font-medium">최종 구성(색상→핸들→스탬→인써트→바디)</span> 한 품목만 해당됩니다.
+            내역에는 선택한 전체 사양이 표시됩니다. 필요 없는 칸은 비워 두세요.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
@@ -737,7 +792,7 @@ export default function AdminValveMaterialsPage() {
                   <div>
                     <label htmlFor="valve-handle-color" className="mb-1 block text-sm font-medium text-gray-700">
                       {VALVE_ASSEMBLY_FORM_LABELS.color}
-                      {handleReceiptBranchOnly && handleColorOptions.length > 0 && (
+                      {form.handleCategoryId && handleColorOptions.length > 0 && (
                         <span className="text-red-600"> *</span>
                       )}
                     </label>
@@ -815,7 +870,7 @@ export default function AdminValveMaterialsPage() {
               variant="secondary"
               disabled={saving}
               onClick={() => {
-                setForm({ ...EMPTY_FORM, receivedOn: todayDateInputValue() });
+                setForm(createEmptyMaterialReceiptForm());
                 setError('');
                 setSuccess('');
               }}
@@ -829,20 +884,43 @@ export default function AdminValveMaterialsPage() {
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
         <div className="px-4 sm:px-6 py-4 border-b border-gray-200 space-y-4">
-          <h2 className="text-lg font-semibold text-gray-900">
-            {isInboundTab ? '입고 내역' : '출고 내역'}
-          </h2>
+          <nav className="flex flex-wrap gap-1 border-b border-gray-200 -mx-1 px-1" aria-label="입출고·조정 내역">
+            {HISTORY_TABS.map((tab) => {
+              const selected = historyTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setHistoryTab(tab.id);
+                  }}
+                  className={[
+                    '-mb-px px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap border-b-2',
+                    selected
+                      ? 'border-blue-600 text-blue-700'
+                      : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300',
+                  ].join(' ')}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
           <div className="flex flex-wrap items-end gap-3">
             <div className="w-full sm:w-auto sm:min-w-[10rem]">
               <DateInput
-                label={isInboundTab ? '입고일(부터)' : '출고일(부터)'}
+                label={
+                  isAdjustHistory ? '조정일(부터)' : isInboundHistory ? '입고일(부터)' : '출고일(부터)'
+                }
                 value={historyFrom}
                 onChange={(e) => setHistoryFrom(e.target.value)}
               />
             </div>
             <div className="w-full sm:w-auto sm:min-w-[10rem]">
               <DateInput
-                label={isInboundTab ? '입고일(까지)' : '출고일(까지)'}
+                label={
+                  isAdjustHistory ? '조정일(까지)' : isInboundHistory ? '입고일(까지)' : '출고일(까지)'
+                }
                 value={historyTo}
                 onChange={(e) => setHistoryTo(e.target.value)}
               />
@@ -865,10 +943,17 @@ export default function AdminValveMaterialsPage() {
             <p className="text-xs text-gray-600">
               선택 기간 기준{' '}
               <span className="font-medium tabular-nums">{listRows.length}</span>건
-              {tabRows.length !== listRows.length && (
+              {filteredSourceRows.length !== listRows.length && (
                 <>
                   {' '}
-                  (전체 <span className="font-medium tabular-nums">{tabRows.length}</span>건)
+                  (재고 전표{' '}
+                  <span className="font-medium tabular-nums">{filteredSourceRows.length}</span>건)
+                </>
+              )}
+              {tabRows.length !== filteredSourceRows.length && (
+                <>
+                  {' '}
+                  (전체 <span className="font-medium tabular-nums">{groupedTabRows.length}</span>건)
                 </>
               )}
             </p>
@@ -878,11 +963,16 @@ export default function AdminValveMaterialsPage() {
           <div className="p-8 text-center text-gray-600">목록을 불러오는 중…</div>
         ) : tabRows.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
-            {isInboundTab ? '등록된 입고 내역이 없습니다.' : '등록된 출고 내역이 없습니다.'}
+            {isAdjustHistory
+              ? '등록된 조정 내역이 없습니다.'
+              : isInboundHistory
+                ? '등록된 입고 내역이 없습니다.'
+                : '등록된 출고 내역이 없습니다.'}
           </div>
         ) : listRows.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
-            선택한 기간에 해당하는 {isInboundTab ? '입고' : '출고'} 내역이 없습니다.
+            선택한 기간에 해당하는{' '}
+            {isAdjustHistory ? '조정' : isInboundHistory ? '입고' : '출고'} 내역이 없습니다.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -891,7 +981,7 @@ export default function AdminValveMaterialsPage() {
                 <tr>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">No.</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {isInboundTab ? '입고일' : '출고일'}
+                    {isAdjustHistory ? '조정일' : isInboundHistory ? '입고일' : '출고일'}
                   </th>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                     {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
@@ -911,8 +1001,24 @@ export default function AdminValveMaterialsPage() {
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                     {VALVE_ASSEMBLY_LIST_HEADERS.color}
                   </th>
-                  <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">수량</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">비고</th>
+                  {isAdjustHistory ? (
+                    <>
+                      <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
+                        조정 전
+                      </th>
+                      <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
+                        조정량
+                      </th>
+                      <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
+                        현재고
+                      </th>
+                    </>
+                  ) : (
+                    <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">수량</th>
+                  )}
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {isAdjustHistory ? '조정 사유' : '비고'}
+                  </th>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">등록일시</th>
                 </tr>
               </thead>
@@ -920,25 +1026,44 @@ export default function AdminValveMaterialsPage() {
                 {pagedListRows.map((row, index) => {
                   const rowNo =
                     listRows.length - ((listEffectivePage - 1) * RECEIPT_ITEMS_PER_PAGE + index);
-                  const cols = receiptLabelsToAssemblyColumns(
-                    row.primaryCategory,
-                    row.secondaryCategory,
-                    row.tertiaryCategory,
-                    row.quaternaryCategory
-                  );
+                  const cols = row.assembly;
                   return (
                   <tr key={row.id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 text-gray-900">{rowNo}</td>
-                    <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{row.receivedOn}</td>
+                    <td className="px-4 py-3 text-gray-900 whitespace-nowrap">
+                      {formatYmdDateLabel(row.receivedOn)}
+                    </td>
                     <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.body || '—'}</td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.insert || '—'}</td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || '—'}</td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.handle || '—'}</td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || '—'}</td>
-                    <td className="px-4 py-3 text-gray-900 text-right tabular-nums">
-                      {row.quantity.toLocaleString()}
-                    </td>
+                    {isAdjustHistory ? (
+                      <>
+                        <td className="px-4 py-3 text-gray-900 text-right tabular-nums">
+                          {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : '—'}
+                        </td>
+                        <td
+                          className={`px-4 py-3 text-right font-medium tabular-nums ${
+                            row.balanceDelta > 0
+                              ? 'text-blue-700'
+                              : row.balanceDelta < 0
+                                ? 'text-red-600'
+                                : 'text-gray-700'
+                          }`}
+                        >
+                          {row.balanceDelta > 0 ? `+${row.balanceDelta.toLocaleString()}` : row.balanceDelta.toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium text-blue-700 tabular-nums">
+                          {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : '—'}
+                        </td>
+                      </>
+                    ) : (
+                      <td className="px-4 py-3 text-gray-900 text-right tabular-nums">
+                        {row.quantity.toLocaleString()}
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-gray-600 max-w-[200px] truncate" title={row.memo}>
                       {row.memo || '—'}
                     </td>

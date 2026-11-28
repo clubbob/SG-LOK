@@ -1,4 +1,5 @@
 import {
+  VALVE_MATERIAL_MOVEMENT_ADJUST,
   VALVE_MATERIAL_MOVEMENT_IN,
   VALVE_MATERIAL_MOVEMENT_OUT,
   type ValveMaterialMovementType,
@@ -10,6 +11,24 @@ import {
 } from '@/lib/valve/valveMaterialStock';
 
 const FIRESTORE_DOC_ID_MAX_LEN = 1500;
+
+export function parseFirestoreUpdatedAtMs(value: unknown): number {
+  if (value && typeof value === 'object') {
+    const o = value as { toMillis?: () => number; toDate?: () => Date; seconds?: number };
+    if (typeof o.toMillis === 'function') {
+      const ms = o.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof o.toDate === 'function') {
+      const ms = o.toDate().getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof o.seconds === 'number' && Number.isFinite(o.seconds)) {
+      return Math.floor(o.seconds * 1000);
+    }
+  }
+  return 0;
+}
 
 /** Firestore 문서 ID 로 사용 ( `/` 제거, 과도한 길이는 축약) */
 export function valveMaterialStockBalanceDocId(pathKey: string): string {
@@ -107,6 +126,7 @@ export function parseValveMaterialStockBalanceDoc(
     inboundTotal,
     outboundTotal,
     balance,
+    lastUpdatedAtMs: parseFirestoreUpdatedAtMs(data.updatedAt),
   };
 }
 
@@ -120,11 +140,30 @@ export function buildPathKeyFromReceipt(receipt: ValveMaterialReceiptForStock): 
 
 export function movementDeltaQuantity(
   movementType: ValveMaterialMovementType,
-  quantity: number
+  quantity: number,
+  balanceDelta?: number
 ): { inbound: number; outbound: number; balance: number } {
+  if (movementType === VALVE_MATERIAL_MOVEMENT_ADJUST) {
+    const delta =
+      typeof balanceDelta === 'number' && Number.isFinite(balanceDelta) ? Math.trunc(balanceDelta) : 0;
+    return { inbound: 0, outbound: 0, balance: delta };
+  }
   const qty = Math.max(0, Math.floor(quantity));
   if (movementType === VALVE_MATERIAL_MOVEMENT_OUT) {
     return { inbound: 0, outbound: qty, balance: -qty };
   }
   return { inbound: qty, outbound: 0, balance: qty };
+}
+
+export function valveMaterialStockRowToBalanceMeta(row: ValveMaterialStockRow): ValveMaterialBalanceWriteMeta {
+  return {
+    primaryCategoryId: row.primaryCategoryId,
+    secondaryCategoryId: row.secondaryCategoryId || null,
+    tertiaryCategoryId: row.tertiaryCategoryId || null,
+    quaternaryCategoryId: row.quaternaryCategoryId || null,
+    primaryCategory: row.primaryCategory,
+    secondaryCategory: row.secondaryCategory,
+    tertiaryCategory: row.tertiaryCategory,
+    quaternaryCategory: row.quaternaryCategory,
+  };
 }

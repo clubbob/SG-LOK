@@ -1,3 +1,15 @@
+import {
+  mergeCategoryAssemblyColumns,
+  receiptLabelsToAssemblyColumns,
+  type CategoryAssemblyColumns,
+} from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import {
+  parseValveMaterialMovementType,
+  VALVE_MATERIAL_MOVEMENT_IN,
+  type ValveMaterialMovementType,
+} from '@/lib/valve/valveMaterialCategory';
+import type { ValveMaterialStockFilterOptions } from '@/lib/valve/valveMaterialStock';
+
 /** 입·출고일(YYYY-MM-DD) 기준 기간 포함 여부. from/to 비우면 해당쪽 무제한 */
 export function receiptOnInDateRange(
   receivedOn: string,
@@ -16,4 +28,194 @@ export function receiptOnInDateRange(
   if (start && day < start) return false;
   if (end && day > end) return false;
   return true;
+}
+
+function parseDisplayAssembly(raw: unknown): CategoryAssemblyColumns | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const cols: CategoryAssemblyColumns = {
+    valveType: String(o.valveType ?? '').trim(),
+    body: String(o.body ?? '').trim(),
+    insert: String(o.insert ?? '').trim(),
+    stem: String(o.stem ?? '').trim(),
+    handle: String(o.handle ?? '').trim(),
+    color: String(o.color ?? '').trim(),
+  };
+  if (
+    !cols.valveType &&
+    !cols.body &&
+    !cols.insert &&
+    !cols.stem &&
+    !cols.handle &&
+    !cols.color
+  ) {
+    return null;
+  }
+  return cols;
+}
+
+export function parseValveMaterialReceiptSourceRow(
+  id: string,
+  data: Record<string, unknown>,
+  createdAtText: string
+): ValveMaterialReceiptSourceRow {
+  return {
+    id,
+    movementType: parseValveMaterialMovementType(String(data.movementType ?? VALVE_MATERIAL_MOVEMENT_IN)),
+    primaryCategoryId: String(data.primaryCategoryId ?? '').trim(),
+    secondaryCategoryId: String(data.secondaryCategoryId ?? '').trim(),
+    tertiaryCategoryId: String(data.tertiaryCategoryId ?? '').trim(),
+    quaternaryCategoryId: String(data.quaternaryCategoryId ?? '').trim(),
+    primaryCategory: String(data.primaryCategory ?? '').trim() || '—',
+    secondaryCategory: String(data.secondaryCategory ?? '').trim(),
+    tertiaryCategory: String(data.tertiaryCategory ?? '').trim(),
+    quaternaryCategory: String(data.quaternaryCategory ?? '').trim(),
+    receivedOn: String(data.receivedOn ?? '-'),
+    quantity:
+      typeof data.quantity === 'number' && Number.isFinite(data.quantity) ? data.quantity : 0,
+    memo: String(data.memo ?? '').trim(),
+    createdAtText,
+    registrationGroupId: String(data.registrationGroupId ?? '').trim(),
+    displayAssembly: parseDisplayAssembly(data.displayAssembly),
+    balanceDelta: parseReceiptBalanceDelta(data),
+    balanceBefore: parseReceiptOptionalStockCount(data, 'balanceBefore'),
+    balanceAfter: parseReceiptOptionalStockCount(data, 'balanceAfter'),
+  };
+}
+
+export type ValveMaterialReceiptSourceRow = {
+  id: string;
+  movementType: ValveMaterialMovementType;
+  primaryCategoryId: string;
+  secondaryCategoryId: string;
+  tertiaryCategoryId: string;
+  quaternaryCategoryId: string;
+  primaryCategory: string;
+  secondaryCategory: string;
+  tertiaryCategory: string;
+  quaternaryCategory: string;
+  receivedOn: string;
+  quantity: number;
+  memo: string;
+  createdAtText: string;
+  registrationGroupId: string;
+  displayAssembly: CategoryAssemblyColumns | null;
+  balanceDelta: number;
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+};
+
+function receiptRowAssemblyColumns(row: ValveMaterialReceiptSourceRow): CategoryAssemblyColumns {
+  if (row.displayAssembly) {
+    return row.displayAssembly;
+  }
+  return receiptLabelsToAssemblyColumns(
+    row.primaryCategory,
+    row.secondaryCategory,
+    row.tertiaryCategory,
+    row.quaternaryCategory
+  );
+}
+
+export type ValveMaterialReceiptDisplayRow = {
+  id: string;
+  movementType: ValveMaterialMovementType;
+  receivedOn: string;
+  quantity: number;
+  memo: string;
+  createdAtText: string;
+  assembly: CategoryAssemblyColumns;
+  balanceDelta: number;
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+};
+
+function implicitRegistrationGroupKey(row: ValveMaterialReceiptSourceRow): string {
+  return [
+    row.movementType,
+    row.receivedOn,
+    String(row.quantity),
+    row.primaryCategory,
+    row.memo,
+    row.createdAtText,
+  ].join('\u241f');
+}
+
+function displayGroupKey(row: ValveMaterialReceiptSourceRow, implicitCounts: Map<string, number>): string {
+  const explicit = row.registrationGroupId.trim();
+  if (explicit) return `id:${explicit}`;
+  const implicit = implicitRegistrationGroupKey(row);
+  if ((implicitCounts.get(implicit) ?? 0) > 1) return `implicit:${implicit}`;
+  return `single:${row.id}`;
+}
+
+/** 조립 일정처럼 한 번에 고른 구성은 내역 목록에서 6열 한 줄로 표시 */
+export function groupValveMaterialReceiptListRows(
+  rows: ValveMaterialReceiptSourceRow[]
+): ValveMaterialReceiptDisplayRow[] {
+  const implicitCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (row.registrationGroupId.trim()) continue;
+    const key = implicitRegistrationGroupKey(row);
+    implicitCounts.set(key, (implicitCounts.get(key) ?? 0) + 1);
+  }
+
+  const buckets = new Map<string, ValveMaterialReceiptSourceRow[]>();
+  const bucketOrder: string[] = [];
+  for (const row of rows) {
+    const key = displayGroupKey(row, implicitCounts);
+    if (!buckets.has(key)) {
+      buckets.set(key, []);
+      bucketOrder.push(key);
+    }
+    buckets.get(key)!.push(row);
+  }
+
+  return bucketOrder.map((key) => {
+    const members = buckets.get(key)!;
+    const first = members[0];
+    const assembly = mergeCategoryAssemblyColumns(...members.map(receiptRowAssemblyColumns));
+    return {
+      id: first.id,
+      movementType: first.movementType,
+      receivedOn: first.receivedOn,
+      quantity: first.quantity,
+      memo: first.memo,
+      createdAtText: first.createdAtText,
+      assembly,
+      balanceDelta: first.balanceDelta,
+      balanceBefore: first.balanceBefore,
+      balanceAfter: first.balanceAfter,
+    };
+  });
+}
+
+export function parseReceiptBalanceDelta(data: Record<string, unknown>): number {
+  return typeof data.balanceDelta === 'number' && Number.isFinite(data.balanceDelta)
+    ? Math.trunc(data.balanceDelta)
+    : 0;
+}
+
+export function parseReceiptOptionalStockCount(data: Record<string, unknown>, key: string): number | null {
+  const v = data[key];
+  return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+}
+
+function matchesId(rowId: string, filterId?: string): boolean {
+  if (!filterId) return true;
+  return rowId === filterId;
+}
+
+/** 재고 화면 필터와 동일 기준으로 조정 내역 거르기 */
+export function filterReceiptRowsByStockOptions(
+  rows: ValveMaterialReceiptSourceRow[],
+  options: ValveMaterialStockFilterOptions
+): ValveMaterialReceiptSourceRow[] {
+  return rows.filter((row) => {
+    if (!matchesId(row.primaryCategoryId, options.primaryCategoryId)) return false;
+    if (!matchesId(row.secondaryCategoryId, options.secondaryCategoryId)) return false;
+    if (!matchesId(row.tertiaryCategoryId, options.tertiaryCategoryId)) return false;
+    if (!matchesId(row.quaternaryCategoryId, options.quaternaryCategoryId)) return false;
+    return true;
+  });
 }

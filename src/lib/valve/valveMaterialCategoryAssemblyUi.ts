@@ -208,6 +208,48 @@ export function categoryAssemblyReceiptLeafId(form: AssemblySpecForm): string | 
   return null;
 }
 
+/**
+ * 입·출고 등록 시 재고에 반영할 말단 ID.
+ * 사양은 조립처럼 여러 열을 고를 수 있으나, 재고는 최종 구성(색상→핸들→스탬→인써트→바디) 한 품목만.
+ */
+export function categoryAssemblyReceiptSubmitLeaf(
+  form: AssemblySpecForm,
+  handleColorRequired: boolean
+): { ok: true; leafId: string } | { ok: false; message: string } {
+  const leafId = categoryAssemblyFilterLeafId(form);
+  if (!leafId) {
+    return { ok: false, message: '바디·인써트·스탬·핸들 중 입·출고할 품목을 선택하세요.' };
+  }
+  const handleReceiptTarget =
+    leafId === form.handleColorCategoryId || leafId === form.handleCategoryId;
+  if (
+    handleReceiptTarget &&
+    form.handleCategoryId &&
+    handleColorRequired &&
+    !form.handleColorCategoryId
+  ) {
+    return { ok: false, message: '핸들 입·출고 시 색상을 선택해 주세요.' };
+  }
+  return { ok: true, leafId };
+}
+
+/** 내역 목록 표시용 — 폼에 고른 6열 라벨 (재고 경로와 별개) */
+export function categoryAssemblyFormDisplayColumns(
+  form: CategoryAssemblyForm,
+  items: ValveMaterialCategory[],
+  primaryLabel: string
+): CategoryAssemblyColumns {
+  const labelOf = (id: string) => items.find((c) => c.id === id)?.label ?? '';
+  return {
+    valveType: primaryLabel,
+    body: form.bodyCategoryId ? labelOf(form.bodyCategoryId) : '',
+    insert: form.insertCategoryId ? labelOf(form.insertCategoryId) : '',
+    stem: form.stemCategoryId ? labelOf(form.stemCategoryId) : '',
+    handle: form.handleCategoryId ? labelOf(form.handleCategoryId) : '',
+    color: form.handleColorCategoryId ? labelOf(form.handleColorCategoryId) : '',
+  };
+}
+
 /** 재고 필터 등 — 선택된 구성이 여러 개면 말단(색상→핸들→스탬→인써트→바디) 우선 */
 export function categoryAssemblyFilterLeafId(form: AssemblySpecForm): string | null {
   if (form.handleColorCategoryId) return form.handleColorCategoryId;
@@ -269,6 +311,28 @@ export function categoryAssemblyFilterToStockOptions(
   if (path.tertiaryCategoryId) result.tertiaryCategoryId = path.tertiaryCategoryId;
   if (path.quaternaryCategoryId) result.quaternaryCategoryId = path.quaternaryCategoryId;
   return result;
+}
+
+export function mergeCategoryAssemblyColumns(
+  ...items: CategoryAssemblyColumns[]
+): CategoryAssemblyColumns {
+  const merged: CategoryAssemblyColumns = {
+    valveType: '',
+    body: '',
+    insert: '',
+    stem: '',
+    handle: '',
+    color: '',
+  };
+  for (const cols of items) {
+    if (cols.valveType) merged.valveType = cols.valveType;
+    if (cols.body) merged.body = cols.body;
+    if (cols.insert) merged.insert = cols.insert;
+    if (cols.stem) merged.stem = cols.stem;
+    if (cols.handle) merged.handle = cols.handle;
+    if (cols.color) merged.color = cols.color;
+  }
+  return merged;
 }
 
 export function receiptLabelsToAssemblyColumns(

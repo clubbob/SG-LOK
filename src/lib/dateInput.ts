@@ -1,6 +1,10 @@
-/** 날짜 입력: 필드 전체 클릭 시 네이티브 달력 열기 (Chrome·Edge 등) */
+/**
+ * `<input type="date">` 공통 스타일.
+ * - 연·월·일 텍스트는 왼쪽에 두고, 달력 아이콘은 오른쪽 기본 크기.
+ * - 필드 전체 클릭은 DateInput 등에서 showPicker로 처리 (아이콘 전체 덮기 금지).
+ */
 export const DATE_INPUT_PICKER_CLASS =
-  'relative cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:z-[2] [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0';
+  'relative cursor-pointer text-gray-900 pr-9 [&::-webkit-datetime-edit-fields-wrapper]:text-gray-900 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:right-2 [&::-webkit-calendar-picker-indicator]:top-1/2 [&::-webkit-calendar-picker-indicator]:-translate-y-1/2 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer';
 
 export function tryOpenDatePicker(el: HTMLInputElement): void {
   if (el.disabled || el.readOnly) return;
@@ -35,6 +39,19 @@ export function toLocalDateInputValue(date: Date = new Date()): string {
 /** 완료일 등 — 오늘 이후 선택 불가용 max */
 export function todayLocalDateInputMax(): string {
   return toLocalDateInputValue(new Date());
+}
+
+/** YYYY-MM-DD → 목록용 한국어 날짜 (타임존 변경 없이) */
+export function formatYmdDateLabel(value: string): string {
+  const m = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return value.trim() || '—';
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (!Number.isFinite(year) || month < 1 || month > 12 || day < 1 || day > 31) {
+    return value.trim() || '—';
+  }
+  return `${year}년 ${month}월 ${day}일`;
 }
 
 /** YYYY-MM-DD 문자열이 오늘(로컬)보다 이후인지 */

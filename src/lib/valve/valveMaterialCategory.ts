@@ -6,10 +6,27 @@ export const VALVE_MATERIAL_CATEGORIES_COLLECTION = 'valveMaterialCategories';
 
 export const VALVE_MATERIAL_MOVEMENT_IN = 'in' as const;
 export const VALVE_MATERIAL_MOVEMENT_OUT = 'out' as const;
+export const VALVE_MATERIAL_MOVEMENT_ADJUST = 'adjust' as const;
 
 export type ValveMaterialMovementType =
   | typeof VALVE_MATERIAL_MOVEMENT_IN
-  | typeof VALVE_MATERIAL_MOVEMENT_OUT;
+  | typeof VALVE_MATERIAL_MOVEMENT_OUT
+  | typeof VALVE_MATERIAL_MOVEMENT_ADJUST;
+
+export function parseValveMaterialMovementType(raw: string): ValveMaterialMovementType {
+  const v = raw.trim();
+  if (v === VALVE_MATERIAL_MOVEMENT_OUT) return VALVE_MATERIAL_MOVEMENT_OUT;
+  if (v === VALVE_MATERIAL_MOVEMENT_ADJUST) return VALVE_MATERIAL_MOVEMENT_ADJUST;
+  return VALVE_MATERIAL_MOVEMENT_IN;
+}
+
+export function valveMaterialMovementTypeLabel(
+  movementType: ValveMaterialMovementType
+): string {
+  if (movementType === VALVE_MATERIAL_MOVEMENT_OUT) return '출고';
+  if (movementType === VALVE_MATERIAL_MOVEMENT_ADJUST) return '조정';
+  return '입고';
+}
 
 export type ValveMaterialCategoryLevel = 1 | 2 | 3 | 4;
 

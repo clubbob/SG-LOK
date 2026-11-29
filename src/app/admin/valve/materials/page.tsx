@@ -12,15 +12,22 @@ import {
   query,
   serverTimestamp,
   Timestamp,
+  getDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
 import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
 import { getPaginationPageNumbers } from '@/lib/pagination';
-import { formatYmdDateLabel, toLocalDateInputValue } from '@/lib/dateInput';
-import { formatDateTime24, readResponseJsonSafe } from '@/lib/utils';
-import { Button, DateInput, Input } from '@/components/ui';
+import {
+  formatReceiptDateTimeLabel,
+  formatReceiptDateTimeTableLabel,
+  toDateTimeLocalInputValue,
+  toLocalDateTimeInputValue,
+} from '@/lib/dateInput';
+import { formatDateTime24, formatKoDateTimeTableLabel, readResponseJsonSafe } from '@/lib/utils';
+import { Button, DateInput, DateTimeInput, Input } from '@/components/ui';
+import { ValveAdjustReasonCell, ValveAdjustReasonDialog } from '@/components/valve/ValveAdjustReasonDialog';
 import {
   VALVE_MATERIAL_MOVEMENT_ADJUST,
   VALVE_MATERIAL_MOVEMENT_IN,
@@ -35,6 +42,7 @@ import {
   categoryAssemblyFormDisplayColumns,
   categoryAssemblyReceiptSubmitLeaf,
   categoryReceiptPathFromLeaf,
+  validateCategoryAssemblyReceiptForm,
   EMPTY_CATEGORY_ASSEMBLY_FORM,
   type CategoryAssemblyColumns,
   type CategoryAssemblyForm,
@@ -59,9 +67,28 @@ import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCat
 import {
   groupValveMaterialReceiptListRows,
   parseValveMaterialReceiptSourceRow,
+  parseReceiptOptionalStockCount,
   receiptOnInDateRange,
+  type ValveMaterialReceiptDisplayRow,
   type ValveMaterialReceiptSourceRow,
 } from '@/lib/valve/valveMaterialReceiptList';
+import {
+  balancePathFromReceiptDoc,
+  buildReceiptStockWritePayload,
+  deltasForAdjust,
+  deltasForInOutQty,
+  stockDeltasFromReceiptDoc,
+} from '@/lib/valve/valveMaterialReceiptMaintenance';
+import { commitValveMaterialReceiptDeletes } from '@/lib/valve/valveMaterialReceiptStockSync';
+import {
+  VALVE_RECEIPT_COLGROUP_ADJUST,
+  VALVE_RECEIPT_COLGROUP_INOUT,
+  valveReceiptTd,
+  valveReceiptTdAssemblyPart,
+  valveReceiptTh,
+  valveReceiptThAssemblyPart,
+  valveReceiptThQty,
+} from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 type RegistrationTab = typeof VALVE_MATERIAL_MOVEMENT_IN | typeof VALVE_MATERIAL_MOVEMENT_OUT;
 type HistoryTab =
   | typeof VALVE_MATERIAL_MOVEMENT_IN
@@ -98,7 +125,7 @@ type MaterialReceiptForm = CategoryAssemblyForm & {
 function createEmptyMaterialReceiptForm(): MaterialReceiptForm {
   return {
     ...EMPTY_CATEGORY_ASSEMBLY_FORM,
-    receivedOn: toLocalDateInputValue(),
+    receivedOn: toLocalDateTimeInputValue(),
     quantity: '',
     memo: '',
   };
@@ -134,6 +161,18 @@ export default function AdminValveMaterialsPage() {
   const [outHistoryTo, setOutHistoryTo] = useState('');
   const [adjustHistoryFrom, setAdjustHistoryFrom] = useState('');
   const [adjustHistoryTo, setAdjustHistoryTo] = useState('');
+  const [editRow, setEditRow] = useState<ValveMaterialReceiptDisplayRow | null>(null);
+  const [editForm, setEditForm] = useState({
+    receivedOn: '',
+    quantity: '',
+    balanceAfter: '',
+    memo: '',
+  });
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [deletingRowId, setDeletingRowId] = useState<string | null>(null);
+  const [receiptActionError, setReceiptActionError] = useState('');
+  const [viewReceiptMemo, setViewReceiptMemo] = useState<{ title: string; text: string } | null>(null);
 
   const isInboundTab = registrationTab === VALVE_MATERIAL_MOVEMENT_IN;
   const isAdjustHistory = historyTab === VALVE_MATERIAL_MOVEMENT_ADJUST;
@@ -466,6 +505,15 @@ export default function AdminValveMaterialsPage() {
     }
     let submitLeafId: string | null = null;
     if (!primarySkipsSecondary) {
+      const complete = validateCategoryAssemblyReceiptForm(
+        form,
+        primarySkipsSecondary,
+        isInboundTab ? '입고' : '출고'
+      );
+      if (!complete.ok) {
+        setError(complete.message);
+        return;
+      }
       const resolved = categoryAssemblyReceiptSubmitLeaf(
         form,
         handleColorOptions.length > 0
@@ -477,7 +525,7 @@ export default function AdminValveMaterialsPage() {
       submitLeafId = resolved.leafId;
     }
     if (!form.receivedOn.trim()) {
-      setError(isInboundTab ? '입고일을 입력해 주세요.' : '출고일을 입력해 주세요.');
+      setError(isInboundTab ? '입고일시를 입력해 주세요.' : '출고일시를 입력해 주세요.');
       return;
     }
     const qty = Number(form.quantity);
@@ -586,8 +634,172 @@ export default function AdminValveMaterialsPage() {
     }
   };
 
+  const openReceiptEdit = (row: ValveMaterialReceiptDisplayRow) => {
+    setReceiptActionError('');
+    if (row.sourceIds.length > 1) {
+      setReceiptActionError(
+        '묶음으로 표시된 내역은 수정할 수 없습니다. 삭제 후 필요한 내용을 다시 등록해 주세요.'
+      );
+      return;
+    }
+    setEditError('');
+    setEditRow(row);
+    setEditForm({
+      receivedOn: toDateTimeLocalInputValue(row.receivedOn),
+      quantity: String(row.quantity),
+      balanceAfter: row.balanceAfter != null ? String(row.balanceAfter) : '',
+      memo: row.memo,
+    });
+  };
+
+  const closeReceiptEdit = () => {
+    if (editSaving) return;
+    setEditRow(null);
+    setEditError('');
+  };
+
+  const handleSaveReceiptEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editRow || editRow.sourceIds.length !== 1) return;
+
+    const receivedOn = editForm.receivedOn.trim();
+    if (!receivedOn) {
+      setEditError(
+        isAdjustHistory
+          ? '조정일시를 입력해 주세요.'
+          : isInboundHistory
+            ? '입고일시를 입력해 주세요.'
+            : '출고일시를 입력해 주세요.'
+      );
+      return;
+    }
+
+    const memo = editForm.memo.trim();
+    const movementType = editRow.movementType;
+
+    if (movementType === VALVE_MATERIAL_MOVEMENT_ADJUST) {
+      const after = Number(editForm.balanceAfter);
+      if (!Number.isInteger(after) || after < 0) {
+        setEditError('조정 후 현재고는 0 이상의 정수로 입력해 주세요.');
+        return;
+      }
+    } else {
+      const qty = Number(editForm.quantity);
+      if (!Number.isInteger(qty) || qty <= 0) {
+        setEditError('수량은 1 이상의 정수로 입력해 주세요.');
+        return;
+      }
+    }
+
+    setEditSaving(true);
+    setEditError('');
+    setReceiptActionError('');
+    try {
+      await ensureFirebaseAuthForAdmin();
+      const receiptId = editRow.sourceIds[0];
+      const receiptRef = doc(db, VALVE_MATERIAL_RECEIPTS_COLLECTION, receiptId);
+      const snap = await getDoc(receiptRef);
+      if (!snap.exists()) {
+        setEditError('전표를 찾지 못했습니다.');
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+
+      let newDeltas: { inbound: number; outbound: number; balance: number };
+      let newQuantity: number;
+      let adjustPatch: { balanceDelta: number; balanceAfter: number; balanceBefore: number } | null = null;
+
+      if (movementType === VALVE_MATERIAL_MOVEMENT_ADJUST) {
+        const after = Number(editForm.balanceAfter);
+        const before =
+          parseReceiptOptionalStockCount(data, 'balanceBefore') ??
+          editRow.balanceBefore ??
+          (editRow.balanceAfter != null ? editRow.balanceAfter - editRow.balanceDelta : null);
+        if (before == null || !Number.isFinite(before)) {
+          setEditError('조정 전 재고 정보를 확인하지 못했습니다.');
+          return;
+        }
+        const { deltas, balanceDelta, quantity } = deltasForAdjust(after, before);
+        newDeltas = deltas;
+        newQuantity = quantity;
+        adjustPatch = { balanceDelta, balanceAfter: after, balanceBefore: before };
+      } else {
+        const qty = Number(editForm.quantity);
+        newQuantity = qty;
+        newDeltas =
+          movementType === VALVE_MATERIAL_MOVEMENT_IN
+            ? deltasForInOutQty(VALVE_MATERIAL_MOVEMENT_IN, qty)
+            : deltasForInOutQty(VALVE_MATERIAL_MOVEMENT_OUT, qty);
+      }
+
+      const oldDeltas = stockDeltasFromReceiptDoc(data);
+      const diff = {
+        inbound: newDeltas.inbound - oldDeltas.inbound,
+        outbound: newDeltas.outbound - oldDeltas.outbound,
+        balance: newDeltas.balance - oldDeltas.balance,
+      };
+      const { balanceDocId } = balancePathFromReceiptDoc(data);
+      const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
+
+      const batch = writeBatch(db);
+      batch.update(receiptRef, {
+        receivedOn,
+        quantity: newQuantity,
+        memo,
+        ...(adjustPatch ?? {}),
+      });
+      batch.set(
+        balanceRef,
+        {
+          ...buildReceiptStockWritePayload(data),
+          inboundTotal: increment(diff.inbound),
+          outboundTotal: increment(diff.outbound),
+          balance: increment(diff.balance),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await batch.commit();
+      setEditRow(null);
+      setSuccess('내역을 수정했습니다.');
+    } catch (err) {
+      console.error('자재 내역 수정 오류:', err);
+      setEditError(
+        '수정 중 오류가 발생했습니다. Firestore 규칙(valveMaterialReceipts, valveMaterialStockBalances)을 확인해 주세요.'
+      );
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleDeleteReceiptRow = async (row: ValveMaterialReceiptDisplayRow) => {
+    if (
+      !window.confirm(
+        row.sourceIds.length > 1
+          ? '묶음 내역 전체가 삭제되며 재고가 원복됩니다. 계속하시겠습니까?'
+          : '이 내역을 삭제하면 재고가 원복됩니다. 계속하시겠습니까?'
+      )
+    ) {
+      return;
+    }
+    setReceiptActionError('');
+    setDeletingRowId(row.id);
+    try {
+      await ensureFirebaseAuthForAdmin();
+      await commitValveMaterialReceiptDeletes(db, row.sourceIds);
+      setSuccess('내역을 삭제했습니다. 재고 현황에도 반영됩니다.');
+    } catch (err) {
+      console.error('자재 내역 삭제 오류:', err);
+      setReceiptActionError(
+        '삭제 중 오류가 발생했습니다. Firestore 규칙(valveMaterialReceipts, valveMaterialStockBalances)을 확인해 주세요.'
+      );
+    } finally {
+      setDeletingRowId(null);
+    }
+  };
+
   return (
-    <div className="p-4 sm:p-8">
+    <div className="p-4 sm:p-8 min-w-0 max-w-full overflow-x-hidden">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 입출고 등록</h1>
         <Link
@@ -660,9 +872,9 @@ export default function AdminValveMaterialsPage() {
             {isInboundTab ? '신규 입고' : '신규 출고'}
           </h2>
           <p className="mb-4 text-sm text-gray-600">
-            조립 일정과 같이 사양을 고릅니다. 입·출고·재고 반영은{' '}
+            바디·인써트·스탬·핸들 등 필요한 구성만 선택합니다(바디만 입·출고 가능). 제품만으로는 등록할 수
+            없습니다. 내역에는 고른 사양이 표시되고, 재고 반영은{' '}
             <span className="font-medium">최종 구성(색상→핸들→스탬→인써트→바디)</span> 한 품목만 해당됩니다.
-            내역에는 선택한 전체 사양이 표시됩니다. 필요 없는 칸은 비워 두세요.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
@@ -825,41 +1037,35 @@ export default function AdminValveMaterialsPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <DateInput
-                label={isInboundTab ? '입고일' : '출고일'}
-                value={form.receivedOn}
-                onChange={(e) => setForm((prev) => ({ ...prev, receivedOn: e.target.value }))}
-                required
-              />
-              <Input
-                label={isInboundTab ? '입고 수량' : '출고 수량'}
-                type="number"
-                min={1}
-                step={1}
-                value={form.quantity}
-                onChange={(e) => setForm((prev) => ({ ...prev, quantity: e.target.value }))}
-                required
-              />
+            <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-end">
+              <div className="w-full sm:w-[13.5rem] shrink-0">
+                <DateTimeInput
+                  label={isInboundTab ? '입고일시' : '출고일시'}
+                  value={form.receivedOn}
+                  onChange={(e) => setForm((prev) => ({ ...prev, receivedOn: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="w-full sm:w-[7.25rem] shrink-0">
+                <Input
+                  label={isInboundTab ? '입고 수량' : '출고 수량'}
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={form.quantity}
+                  onChange={(e) => setForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <Input
+                  label="비고"
+                  value={form.memo}
+                  onChange={(e) => setForm((prev) => ({ ...prev, memo: e.target.value }))}
+                  placeholder="선택 입력"
+                />
+              </div>
             </div>
-
-          <Input
-            label="비고"
-            value={form.memo}
-            onChange={(e) => setForm((prev) => ({ ...prev, memo: e.target.value }))}
-            placeholder="선택 입력"
-          />
-
-          {error && (
-            <p className="text-sm text-red-600" role="alert">
-              {error}
-            </p>
-          )}
-          {success && (
-            <p className="text-sm text-green-700" role="status">
-              {success}
-            </p>
-          )}
 
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <Button type="submit" disabled={saving || primaryCategories.length === 0}>
@@ -880,6 +1086,26 @@ export default function AdminValveMaterialsPage() {
           </div>
         </form>
         </div>
+        {(error || success) && (
+          <div className="mt-4 flex flex-col items-center gap-2 px-2">
+            {error && (
+              <p
+                className="w-full max-w-xl rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-center text-sm font-medium text-red-800 shadow-sm"
+                role="alert"
+              >
+                {error}
+              </p>
+            )}
+            {success && (
+              <p
+                className="w-full max-w-xl rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-center text-sm font-medium text-green-800 shadow-sm"
+                role="status"
+              >
+                {success}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
@@ -910,7 +1136,7 @@ export default function AdminValveMaterialsPage() {
             <div className="w-full sm:w-auto sm:min-w-[10rem]">
               <DateInput
                 label={
-                  isAdjustHistory ? '조정일(부터)' : isInboundHistory ? '입고일(부터)' : '출고일(부터)'
+                  isAdjustHistory ? '조정일시(부터)' : isInboundHistory ? '입고일시(부터)' : '출고일시(부터)'
                 }
                 value={historyFrom}
                 onChange={(e) => setHistoryFrom(e.target.value)}
@@ -919,7 +1145,7 @@ export default function AdminValveMaterialsPage() {
             <div className="w-full sm:w-auto sm:min-w-[10rem]">
               <DateInput
                 label={
-                  isAdjustHistory ? '조정일(까지)' : isInboundHistory ? '입고일(까지)' : '출고일(까지)'
+                  isAdjustHistory ? '조정일시(까지)' : isInboundHistory ? '입고일시(까지)' : '출고일시(까지)'
                 }
                 value={historyTo}
                 onChange={(e) => setHistoryTo(e.target.value)}
@@ -958,6 +1184,11 @@ export default function AdminValveMaterialsPage() {
               )}
             </p>
           )}
+          {receiptActionError && (
+            <p className="text-sm text-red-600" role="alert">
+              {receiptActionError}
+            </p>
+          )}
         </div>
         {loading ? (
           <div className="p-8 text-center text-gray-600">목록을 불러오는 중…</div>
@@ -975,51 +1206,53 @@ export default function AdminValveMaterialsPage() {
             {isAdjustHistory ? '조정' : isInboundHistory ? '입고' : '출고'} 내역이 없습니다.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
+          <div className="min-w-0">
+            <table className="w-full table-fixed divide-y divide-gray-200 border-collapse">
+              <colgroup>
+                {(isAdjustHistory ? VALVE_RECEIPT_COLGROUP_ADJUST : VALVE_RECEIPT_COLGROUP_INOUT).map(
+                  (pct, i) => (
+                    <col key={i} style={{ width: `${pct}%` }} />
+                  )
+                )}
+              </colgroup>
               <thead className="bg-gray-50">
                 <tr>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">No.</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {isAdjustHistory ? '조정일' : isInboundHistory ? '입고일' : '출고일'}
+                  <th className={valveReceiptTh('no')}>No.</th>
+                  <th className={valveReceiptTh('date')}>
+                    {isAdjustHistory ? '조정일시' : isInboundHistory ? '입고일시' : '출고일시'}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                  <th className={valveReceiptTh('product')}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                  <th className={valveReceiptTh('body')}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.body}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                  <th className={valveReceiptThAssemblyPart()}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.insert}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                  <th className={valveReceiptThAssemblyPart()}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.stem}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                  <th className={valveReceiptThAssemblyPart()}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.handle}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                  <th className={valveReceiptThAssemblyPart()}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.color}
                   </th>
                   {isAdjustHistory ? (
                     <>
-                      <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
-                        조정 전
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
-                        조정량
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">
-                        현재고
-                      </th>
+                      <th className={valveReceiptThQty()}>조정 전</th>
+                      <th className={valveReceiptThQty()}>조정</th>
+                      <th className={valveReceiptThQty()}>조정 후</th>
                     </>
                   ) : (
-                    <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">수량</th>
+                    <th className={valveReceiptThQty()}>수량</th>
                   )}
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {isAdjustHistory ? '조정 사유' : '비고'}
+                  <th className={valveReceiptTh('reason')}>
+                    {isAdjustHistory ? '사유' : '비고'}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">등록일시</th>
+                  {!isAdjustHistory && <th className={valveReceiptTh('registered')}>등록</th>}
+                  <th className={valveReceiptTh('actions')}>관리</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -1027,47 +1260,115 @@ export default function AdminValveMaterialsPage() {
                   const rowNo =
                     listRows.length - ((listEffectivePage - 1) * RECEIPT_ITEMS_PER_PAGE + index);
                   const cols = row.assembly;
+                  const dateTitle = formatReceiptDateTimeLabel(row.receivedOn);
                   return (
                   <tr key={row.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-gray-900">{rowNo}</td>
-                    <td className="px-4 py-3 text-gray-900 whitespace-nowrap">
-                      {formatYmdDateLabel(row.receivedOn)}
+                    <td className={valveReceiptTd('no', 'text-gray-900 whitespace-nowrap')}>{rowNo}</td>
+                    <td
+                      className={valveReceiptTd('date', 'text-gray-900 whitespace-nowrap')}
+                      title={dateTitle}
+                    >
+                      {formatReceiptDateTimeTableLabel(row.receivedOn)}
                     </td>
-                    <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.body || '—'}</td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.insert || '—'}</td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || '—'}</td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.handle || '—'}</td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || '—'}</td>
+                    <td
+                      className={valveReceiptTd('product', 'text-gray-900 truncate')}
+                      title={cols.valveType}
+                    >
+                      {cols.valveType}
+                    </td>
+                    <td className={valveReceiptTd('body', 'text-gray-600 truncate')} title={cols.body}>
+                      {cols.body || '—'}
+                    </td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.insert}>
+                      {cols.insert || '—'}
+                    </td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.stem}>
+                      {cols.stem || '—'}
+                    </td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.handle}>
+                      {cols.handle || '—'}
+                    </td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.color}>
+                      {cols.color || '—'}
+                    </td>
                     {isAdjustHistory ? (
                       <>
-                        <td className="px-4 py-3 text-gray-900 text-right tabular-nums">
+                        <td className={valveReceiptTd('qty', 'text-gray-900 whitespace-nowrap')}>
                           {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : '—'}
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-medium tabular-nums ${
-                            row.balanceDelta > 0
-                              ? 'text-blue-700'
-                              : row.balanceDelta < 0
-                                ? 'text-red-600'
-                                : 'text-gray-700'
-                          }`}
+                          className={valveReceiptTd(
+                            'qty',
+                            `font-medium whitespace-nowrap ${
+                              row.balanceDelta > 0
+                                ? 'text-blue-700'
+                                : row.balanceDelta < 0
+                                  ? 'text-red-600'
+                                  : 'text-gray-700'
+                            }`
+                          )}
                         >
                           {row.balanceDelta > 0 ? `+${row.balanceDelta.toLocaleString()}` : row.balanceDelta.toLocaleString()}
                         </td>
-                        <td className="px-4 py-3 text-right font-medium text-blue-700 tabular-nums">
+                        <td className={valveReceiptTd('qty', 'font-medium text-blue-700 whitespace-nowrap')}>
                           {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : '—'}
                         </td>
                       </>
                     ) : (
-                      <td className="px-4 py-3 text-gray-900 text-right tabular-nums">
+                      <td className={valveReceiptTd('qty', 'text-gray-900 whitespace-nowrap')}>
                         {row.quantity.toLocaleString()}
                       </td>
                     )}
-                    <td className="px-4 py-3 text-gray-600 max-w-[200px] truncate" title={row.memo}>
-                      {row.memo || '—'}
+                    <td className={valveReceiptTd('reason', 'text-gray-600')}>
+                      <ValveAdjustReasonCell
+                        memo={row.memo}
+                        onOpen={(text) =>
+                          setViewReceiptMemo({
+                            title: isAdjustHistory ? '조정 사유' : '비고',
+                            text,
+                          })
+                        }
+                      />
                     </td>
-                    <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{row.createdAtText}</td>
+                    {!isAdjustHistory && (
+                      <td
+                        className={valveReceiptTd('registered', 'text-gray-600 whitespace-nowrap')}
+                        title={row.createdAtText}
+                      >
+                        {formatKoDateTimeTableLabel(row.createdAtText)}
+                      </td>
+                    )}
+                    <td className={valveReceiptTd('actions', 'whitespace-nowrap')}>
+                      <div className="inline-flex items-center justify-center gap-0.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-1.5 text-[11px] min-w-0"
+                          disabled={
+                            deletingRowId === row.id || editSaving || row.sourceIds.length > 1
+                          }
+                          title={
+                            row.sourceIds.length > 1
+                              ? '묶음 내역은 삭제만 가능합니다'
+                              : undefined
+                          }
+                          onClick={() => openReceiptEdit(row)}
+                        >
+                          수정
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-1.5 text-[11px] min-w-0 text-red-600 border-red-200 hover:bg-red-50"
+                          disabled={deletingRowId === row.id || editSaving}
+                          onClick={() => void handleDeleteReceiptRow(row)}
+                        >
+                          {deletingRowId === row.id ? '…' : '삭제'}
+                        </Button>
+                      </div>
+                    </td>
                   </tr>
                   );
                 })}
@@ -1129,6 +1430,82 @@ export default function AdminValveMaterialsPage() {
           </div>
         )}
       </div>
+
+      {editRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-edit-title"
+        >
+          <div className="w-full max-w-md rounded-lg border border-gray-200 bg-white p-5 shadow-xl">
+            <h2 id="receipt-edit-title" className="text-lg font-semibold text-gray-900 mb-4">
+              {isAdjustHistory ? '조정 내역 수정' : isInboundHistory ? '입고 내역 수정' : '출고 내역 수정'}
+            </h2>
+            <form onSubmit={(e) => void handleSaveReceiptEdit(e)} className="space-y-4">
+              <DateTimeInput
+                label={
+                  isAdjustHistory ? '조정일시' : isInboundHistory ? '입고일시' : '출고일시'
+                }
+                value={editForm.receivedOn}
+                onChange={(e) => setEditForm((f) => ({ ...f, receivedOn: e.target.value }))}
+              />
+              {editRow.movementType === VALVE_MATERIAL_MOVEMENT_ADJUST ? (
+                <Input
+                  label="조정 후 현재고"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={editForm.balanceAfter}
+                  onChange={(e) => setEditForm((f) => ({ ...f, balanceAfter: e.target.value }))}
+                />
+              ) : (
+                <Input
+                  label="수량"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={editForm.quantity}
+                  onChange={(e) => setEditForm((f) => ({ ...f, quantity: e.target.value }))}
+                />
+              )}
+              <Input
+                label={isAdjustHistory ? '조정 사유' : '비고'}
+                value={editForm.memo}
+                onChange={(e) => setEditForm((f) => ({ ...f, memo: e.target.value }))}
+              />
+              {editRow.sourceIds.length > 1 && (
+                <p className="text-xs text-amber-800 bg-amber-50 rounded px-2 py-1.5">
+                  묶음 내역은 수정할 수 없습니다.
+                </p>
+              )}
+              {editError && (
+                <p className="text-sm text-red-600" role="alert">
+                  {editError}
+                </p>
+              )}
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <Button type="button" variant="outline" disabled={editSaving} onClick={closeReceiptEdit}>
+                  취소
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={editSaving || editRow.sourceIds.length > 1}
+                >
+                  {editSaving ? '저장 중…' : '저장'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ValveAdjustReasonDialog
+        open={viewReceiptMemo != null}
+        title={viewReceiptMemo?.title ?? '비고'}
+        text={viewReceiptMemo?.text ?? ''}
+        onClose={() => setViewReceiptMemo(null)}
+      />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { assemblySecondaryLabels, findSecondaryCategory } from '@/lib/valve/valveAssemblySpec';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import type { ValveMaterialStockFilterOptions } from '@/lib/valve/valveMaterialStock';
-import { VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
+import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
 
 export type CategoryAssemblyForm = {
   primaryCategoryId: string;
@@ -209,6 +209,24 @@ export function categoryAssemblyReceiptLeafId(form: AssemblySpecForm): string | 
 }
 
 /**
+ * 입·출고 등록 — 제품만 선택 불가. 바디만·인써트만 등 구성 한 가지 이상이면 허용.
+ */
+export function validateCategoryAssemblyReceiptForm(
+  form: CategoryAssemblyForm,
+  primarySkipsSecondary: boolean,
+  movementLabel: '입고' | '출고' = '입고'
+): { ok: true } | { ok: false; message: string } {
+  if (primarySkipsSecondary) return { ok: true };
+  if (!categoryAssemblyFilterLeafId(form)) {
+    return {
+      ok: false,
+      message: `${movementLabel} 등록 시 바디·인써트·스탬·핸들 중 최소 한 가지 사양을 선택해 주세요.`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
  * 입·출고 등록 시 재고에 반영할 말단 ID.
  * 사양은 조립처럼 여러 열을 고를 수 있으나, 재고는 최종 구성(색상→핸들→스탬→인써트→바디) 한 품목만.
  */
@@ -228,7 +246,7 @@ export function categoryAssemblyReceiptSubmitLeaf(
     handleColorRequired &&
     !form.handleColorCategoryId
   ) {
-    return { ok: false, message: '핸들 입·출고 시 색상을 선택해 주세요.' };
+    return { ok: false, message: '핸들만 입·출고할 때는 색상을 선택해 주세요.' };
   }
   return { ok: true, leafId };
 }

@@ -128,6 +128,7 @@ export type ValveMaterialReceiptDisplayRow = {
   balanceDelta: number;
   balanceBefore: number | null;
   balanceAfter: number | null;
+  sourceIds: string[];
 };
 
 function implicitRegistrationGroupKey(row: ValveMaterialReceiptSourceRow): string {
@@ -186,6 +187,7 @@ export function groupValveMaterialReceiptListRows(
       balanceDelta: first.balanceDelta,
       balanceBefore: first.balanceBefore,
       balanceAfter: first.balanceAfter,
+      sourceIds: members.map((m) => m.id),
     };
   });
 }

@@ -54,6 +54,19 @@ export function formatDateTime24(date: Date | string): string {
   });
 }
 
+/** formatDateTime24 등 한국어 목록 문자열 → 테이블용 짧은 표기 */
+export function formatKoDateTimeTableLabel(text: string): string {
+  const trimmed = text.trim();
+  const m = trimmed.match(/^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s*(\d{1,2}):(\d{2})/);
+  if (m) {
+    const yy = m[1].slice(2);
+    const mm = m[2].padStart(2, '0');
+    const dd = m[3].padStart(2, '0');
+    return `${yy}.${mm}.${dd} ${m[4]}:${m[5]}`;
+  }
+  return trimmed || '—';
+}
+
 // 날짜 유효성 검사
 export function isValidDate(date: string): boolean {
   const d = new Date(date);

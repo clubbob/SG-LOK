@@ -54,6 +54,53 @@ export function formatYmdDateLabel(value: string): string {
   return `${year}년 ${month}월 ${day}일`;
 }
 
+/** YYYY-MM-DD → 테이블용 짧은 날짜 (title에 formatYmdDateLabel 권장) */
+export function formatYmdDateTableLabel(value: string): string {
+  const m = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return value.trim() || '—';
+  return `${m[1].slice(2)}.${m[2]}.${m[3]}`;
+}
+
+/** `<input type="datetime-local">` 값 — 로컬 기준 YYYY-MM-DDTHH:mm */
+export function toLocalDateTimeInputValue(date: Date = new Date()): string {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = toLocalDateInputValue(d);
+  const hour = String(d.getHours()).padStart(2, '0');
+  const minute = String(d.getMinutes()).padStart(2, '0');
+  return `${day}T${hour}:${minute}`;
+}
+
+/** 저장값(날짜만·일시) → datetime-local 입력값 */
+export function toDateTimeLocalInputValue(value: string): string {
+  const t = value.trim();
+  if (!t || t === '-') return '';
+  const withTime = t.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}):(\d{2})/);
+  if (withTime) return `${withTime[1]}T${withTime[2]}:${withTime[3]}`;
+  const dateOnly = t.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (dateOnly) return `${dateOnly[1]}T00:00`;
+  return t;
+}
+
+/** 입·출·조정 일시 — 테이블용 (YY.MM.DD HH:mm) */
+export function formatReceiptDateTimeTableLabel(value: string): string {
+  const local = toDateTimeLocalInputValue(value);
+  const m = local.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (m) return `${m[1].slice(2)}.${m[2]}.${m[3]} ${m[4]}:${m[5]}`;
+  return formatYmdDateTableLabel(value);
+}
+
+/** 입·출·조정 일시 — 툴팁용 */
+export function formatReceiptDateTimeLabel(value: string): string {
+  const local = toDateTimeLocalInputValue(value);
+  const m = local.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!m) return formatYmdDateLabel(value);
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  return `${year}년 ${month}월 ${day}일 ${m[4]}:${m[5]}`;
+}
+
 /** YYYY-MM-DD 문자열이 오늘(로컬)보다 이후인지 */
 export function isDateInputAfterToday(value: string): boolean {
   const trimmed = value.trim();

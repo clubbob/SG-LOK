@@ -14,7 +14,8 @@ import {
 import { auth, db } from '@/lib/firebase';
 import {
   ensureFirebaseAuthForAdmin,
-  waitForFirebaseAuthUser,
+  ensureFirebaseAuthForPublicFirestore,
+  waitForFirebaseNonAnonymousUser,
 } from '@/lib/ensureFirebaseAuthForAdmin';
 import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
 import { getPaginationPageNumbers } from '@/lib/pagination';
@@ -59,9 +60,15 @@ import {
   valveMaterialStockBalanceMetaFields,
   valveMaterialStockRowToBalanceMeta,
 } from '@/lib/valve/valveMaterialStockBalance';
-import { toLocalDateInputValue } from '@/lib/dateInput';
+import {
+  balanceDocIdForStockRow,
+  receiptDocMatchesStockRow,
+  stockBalanceWritePayloadFromRow,
+} from '@/lib/valve/valveMaterialStockRowMaintenance';
+import { commitValveMaterialReceiptDeletes } from '@/lib/valve/valveMaterialReceiptStockSync';
+import { toLocalDateTimeInputValue } from '@/lib/dateInput';
 import { ValveMaterialAdjustHistorySection } from '@/components/valve/ValveMaterialAdjustHistorySection';
-import { Button, DateInput, Input } from '@/components/ui';
+import { Button, DateTimeInput, Input } from '@/components/ui';
 
 const STOCK_ITEMS_PER_PAGE = 10;
 
@@ -111,16 +118,24 @@ export function ValveMaterialStockPanel({
   const [adjustTarget, setAdjustTarget] = useState<ValveMaterialStockRow | null>(null);
   const [adjustActualStock, setAdjustActualStock] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
-  const [adjustReceivedOn, setAdjustReceivedOn] = useState(() => toLocalDateInputValue());
+  const [adjustReceivedOn, setAdjustReceivedOn] = useState(() => toLocalDateTimeInputValue());
   const [adjustSaving, setAdjustSaving] = useState(false);
   const [adjustError, setAdjustError] = useState('');
+  const [editStockRow, setEditStockRow] = useState<ValveMaterialStockRow | null>(null);
+  const [editStockForm, setEditStockForm] = useState({ inbound: '', outbound: '', balance: '' });
+  const [editStockSaving, setEditStockSaving] = useState(false);
+  const [editStockError, setEditStockError] = useState('');
+  const [deletingStockKey, setDeletingStockKey] = useState<string | null>(null);
+  const [stockFeedback, setStockFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
   const refreshStockRef = useRef<(() => Promise<void>) | null>(null);
 
   const openAdjustModal = (row: ValveMaterialStockRow) => {
     setAdjustTarget(row);
     setAdjustActualStock(String(row.balance));
     setAdjustReason('');
-    setAdjustReceivedOn(toLocalDateInputValue());
+    setAdjustReceivedOn(toLocalDateTimeInputValue());
     setAdjustError('');
   };
 
@@ -137,7 +152,7 @@ export function ValveMaterialStockPanel({
       return;
     }
     if (!adjustReceivedOn.trim()) {
-      setAdjustError('조정일을 입력해 주세요.');
+      setAdjustError('조정일시를 입력해 주세요.');
       return;
     }
     const actual = Number.parseInt(adjustActualStock, 10);
@@ -202,6 +217,120 @@ export function ValveMaterialStockPanel({
     }
   };
 
+  const openEditStockModal = (row: ValveMaterialStockRow) => {
+    setEditStockRow(row);
+    setEditStockForm({
+      inbound: String(row.inboundTotal),
+      outbound: String(row.outboundTotal),
+      balance: String(row.balance),
+    });
+    setEditStockError('');
+    setStockFeedback(null);
+  };
+
+  const closeEditStockModal = () => {
+    if (editStockSaving) return;
+    setEditStockRow(null);
+    setEditStockError('');
+  };
+
+  const handleSaveStockEdit = async () => {
+    if (!editStockRow) return;
+    const inbound = Number.parseInt(editStockForm.inbound, 10);
+    const outbound = Number.parseInt(editStockForm.outbound, 10);
+    const balance = Number.parseInt(editStockForm.balance, 10);
+    if (![inbound, outbound, balance].every((n) => Number.isInteger(n) && n >= 0)) {
+      setEditStockError('입고·출고·현재고는 0 이상의 정수로 입력해 주세요.');
+      return;
+    }
+
+    setEditStockSaving(true);
+    setEditStockError('');
+    try {
+      await ensureFirebaseAuthForAdmin();
+      const balanceRef = doc(
+        db,
+        VALVE_MATERIAL_STOCK_BALANCES_COLLECTION,
+        balanceDocIdForStockRow(editStockRow)
+      );
+      const batch = writeBatch(db);
+      batch.set(
+        balanceRef,
+        {
+          ...stockBalanceWritePayloadFromRow(editStockRow),
+          inboundTotal: inbound,
+          outboundTotal: outbound,
+          balance,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await batch.commit();
+      setEditStockRow(null);
+      setStockFeedback({
+        type: 'success',
+        text: '재고 집계를 수정했습니다. 입·출고 내역과 숫자가 다를 수 있습니다.',
+      });
+      await refreshStockRef.current?.();
+    } catch (e) {
+      console.error('재고 집계 수정 오류:', e);
+      setEditStockError('수정에 실패했습니다. Firestore 규칙을 확인해 주세요.');
+    } finally {
+      setEditStockSaving(false);
+    }
+  };
+
+  const handleDeleteStockRow = async (row: ValveMaterialStockRow) => {
+    if (
+      !window.confirm(
+        '이 품목의 재고 집계와 연결된 입·출고·조정 내역이 모두 삭제됩니다. 계속하시겠습니까?'
+      )
+    ) {
+      return;
+    }
+    setStockFeedback(null);
+    setDeletingStockKey(row.key);
+    try {
+      await ensureFirebaseAuthForAdmin();
+      const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocIdForStockRow(row));
+      const receiptSnap = await getDocs(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
+      const matching = receiptSnap.docs.filter((d) =>
+        receiptDocMatchesStockRow(d.data() as Record<string, unknown>, row)
+      );
+
+      if (matching.length === 0) {
+        const batch = writeBatch(db);
+        batch.delete(balanceRef);
+        await batch.commit();
+      } else {
+        const receiptIds = matching.map((d) => d.id);
+        const CHUNK = 400;
+        for (let i = 0; i < receiptIds.length; i += CHUNK) {
+          await commitValveMaterialReceiptDeletes(db, receiptIds.slice(i, i + CHUNK));
+        }
+        const batch = writeBatch(db);
+        batch.delete(balanceRef);
+        await batch.commit();
+      }
+
+      setStockFeedback({
+        type: 'success',
+        text: `품목 재고를 삭제했습니다. 자재 입출고 내역에도 반영됩니다.${
+          matching.length > 0 ? ` (내역 ${matching.length}건)` : ''
+        }`,
+      });
+      await refreshStockRef.current?.();
+    } catch (e) {
+      console.error('재고 삭제 오류:', e);
+      setStockFeedback({
+        type: 'error',
+        text: '삭제에 실패했습니다. Firestore 규칙을 확인해 주세요.',
+      });
+    } finally {
+      setDeletingStockKey(null);
+    }
+  };
+
   const primarySkipsSecondary = useMemo(() => {
     if (!assemblyFilter.primaryCategoryId) return false;
     const label =
@@ -250,7 +379,6 @@ export function ValveMaterialStockPanel({
     let unsubReceiptsFallback = () => {};
     let unsubAllCats = () => {};
     let unsubPrimary = () => {};
-    let refreshTimer: ReturnType<typeof setInterval> | null = null;
     let cancelled = false;
 
     const subscribeReceiptsFallback = () => {
@@ -346,16 +474,9 @@ export function ValveMaterialStockPanel({
     const run = async () => {
       try {
         if (forAdmin) {
-          const user = await waitForFirebaseAuthUser();
-          if (user.isAnonymous) {
-            if (!cancelled) {
-              setLoadError('관리자 Firebase 세션이 없습니다. 관리자 로그인 후 다시 시도해 주세요.');
-              setLoading(false);
-            }
-            return;
-          }
+          await waitForFirebaseNonAnonymousUser();
         } else if (!auth.currentUser) {
-          await ensureFirebaseAuthForAdmin();
+          await ensureFirebaseAuthForPublicFirestore();
         }
       } catch (e) {
         console.error('Firebase 인증 준비 오류:', e);
@@ -375,29 +496,18 @@ export function ValveMaterialStockPanel({
       unsubAllCats = subscribeAllValveMaterialCategories(setCategories);
       unsubPrimary = subscribeValveMaterialPrimaryCategories(setPrimaryCategories);
 
-      if (forAdmin) {
-        await loadBalancesFromAdminApi();
-        refreshTimer = setInterval(() => {
-          void loadBalancesFromAdminApi();
-        }, 30_000);
-      } else {
-        subscribeClientBalances();
-      }
+      subscribeClientBalances();
 
       refreshStockRef.current = async () => {
         setRefreshing(true);
         try {
-          if (forAdmin) {
-            await loadBalancesFromAdminApi();
-          } else {
-            const snap = await getDocs(query(collection(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION)));
-            const parsed = snap.docs
-              .map((d) => parseValveMaterialStockBalanceDoc(d.id, d.data() as Record<string, unknown>))
-              .filter((r): r is ValveMaterialStockRow => r != null);
-            setStockRows(parsed);
-            setLoadError('');
-            setLoadWarning('');
-          }
+          const snap = await getDocs(query(collection(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION)));
+          const parsed = snap.docs
+            .map((d) => parseValveMaterialStockBalanceDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((r): r is ValveMaterialStockRow => r != null);
+          setStockRows(parsed);
+          setLoadError('');
+          setLoadWarning('');
         } catch (e) {
           console.error('재고 새로고침 오류:', e);
           if (forAdmin) {
@@ -416,7 +526,6 @@ export function ValveMaterialStockPanel({
     return () => {
       cancelled = true;
       refreshStockRef.current = null;
-      if (refreshTimer) clearInterval(refreshTimer);
       unsubBalances();
       unsubReceiptsFallback();
       unsubAllCats();
@@ -463,10 +572,17 @@ export function ValveMaterialStockPanel({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6">
-        <div className="mb-4">
-          <p className="mb-3 text-sm text-gray-600">조립 일정과 동일한 품목 기준 현재고입니다.</p>
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <section
+        className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6"
+        aria-labelledby="stock-search-heading"
+      >
+        <h2 id="stock-search-heading" className="text-base font-semibold text-gray-900">
+          검색
+        </h2>
+        <p className="mt-1 mb-4 text-sm text-gray-600">
+          조립 일정과 동일한 품목 기준으로 재고를 조회합니다. 선택하지 않은 항목은 전체입니다.
+        </p>
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <div>
               <label htmlFor="stock-primary-filter" className="mb-1 block text-sm font-medium text-gray-700">
                 {VALVE_ASSEMBLY_FORM_LABELS.valveType}
@@ -642,8 +758,13 @@ export function ValveMaterialStockPanel({
               </>
             )}
           </div>
-        </div>
+      </section>
 
+      <section
+        className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden"
+        aria-label="재고 목록"
+      >
+        <div className="p-4 sm:p-6">
         {loadWarning && (
           <p className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
             {loadWarning}
@@ -692,7 +813,9 @@ export function ValveMaterialStockPanel({
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">조정합계</th>
                   <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">현재고</th>
                   {forAdmin && (
-                    <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">재고조정</th>
+                    <th className="px-4 py-3 text-center font-medium text-gray-700 whitespace-nowrap">
+                      관리
+                    </th>
                   )}
                 </tr>
               </thead>
@@ -744,10 +867,39 @@ export function ValveMaterialStockPanel({
                         {row.balance.toLocaleString()}
                       </td>
                       {forAdmin && (
-                        <td className="px-4 py-3 text-right">
-                          <Button type="button" variant="outline" size="sm" onClick={() => openAdjustModal(row)}>
-                            조정
-                          </Button>
+                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                          <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-1.5 text-[11px] min-w-0"
+                              disabled={deletingStockKey === row.key || editStockSaving}
+                              onClick={() => openAdjustModal(row)}
+                            >
+                              조정
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-1.5 text-[11px] min-w-0"
+                              disabled={deletingStockKey === row.key || editStockSaving || adjustSaving}
+                              onClick={() => openEditStockModal(row)}
+                            >
+                              수정
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-1.5 text-[11px] min-w-0 text-red-600 border-red-200 hover:bg-red-50"
+                              disabled={deletingStockKey === row.key || editStockSaving || adjustSaving}
+                              onClick={() => void handleDeleteStockRow(row)}
+                            >
+                              {deletingStockKey === row.key ? '…' : '삭제'}
+                            </Button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -755,6 +907,58 @@ export function ValveMaterialStockPanel({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {forAdmin && editStockRow && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+            <div className="w-full max-w-md rounded-lg bg-white shadow-xl">
+              <div className="border-b border-gray-200 px-5 py-4">
+                <h3 className="text-lg font-semibold text-gray-900">재고 집계 수정</h3>
+                <p className="mt-1 text-sm text-gray-600">
+                  입·출고·조정 내역은 그대로 두고, 표시용 집계 숫자만 바꿉니다.
+                </p>
+              </div>
+              <div className="space-y-4 px-5 py-4">
+                <Input
+                  label="입고 합계"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={editStockForm.inbound}
+                  onChange={(e) => setEditStockForm((f) => ({ ...f, inbound: e.target.value }))}
+                />
+                <Input
+                  label="출고 합계"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={editStockForm.outbound}
+                  onChange={(e) => setEditStockForm((f) => ({ ...f, outbound: e.target.value }))}
+                />
+                <Input
+                  label="현재고"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={editStockForm.balance}
+                  onChange={(e) => setEditStockForm((f) => ({ ...f, balance: e.target.value }))}
+                />
+                {editStockError && (
+                  <p className="text-sm text-red-600" role="alert">
+                    {editStockError}
+                  </p>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+                <Button type="button" variant="secondary" disabled={editStockSaving} onClick={closeEditStockModal}>
+                  취소
+                </Button>
+                <Button type="button" disabled={editStockSaving} onClick={() => void handleSaveStockEdit()}>
+                  {editStockSaving ? '저장 중…' : '저장'}
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -774,8 +978,8 @@ export function ValveMaterialStockPanel({
                 </p>
               </div>
               <div className="space-y-4 px-5 py-4">
-                <DateInput
-                  label="조정일"
+                <DateTimeInput
+                  label="조정일시"
                   value={adjustReceivedOn}
                   onChange={(e) => setAdjustReceivedOn(e.target.value)}
                   required
@@ -811,6 +1015,21 @@ export function ValveMaterialStockPanel({
                 </Button>
               </div>
             </div>
+          </div>
+        )}
+
+        {stockFeedback && (
+          <div className="mt-4 flex justify-center px-2">
+            <p
+              className={`w-full max-w-xl rounded-lg border px-4 py-3 text-center text-sm font-medium shadow-sm ${
+                stockFeedback.type === 'success'
+                  ? 'border-green-200 bg-green-50 text-green-800'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+              role={stockFeedback.type === 'success' ? 'status' : 'alert'}
+            >
+              {stockFeedback.text}
+            </p>
           </div>
         )}
 
@@ -867,7 +1086,8 @@ export function ValveMaterialStockPanel({
             </div>
           </div>
         )}
-      </div>
+        </div>
+      </section>
 
       <ValveMaterialAdjustHistorySection forAdmin={forAdmin} stockFilter={stockFilterOptions} />
     </div>

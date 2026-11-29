@@ -1,7 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
+import {
+  ensureFirebaseAuthForAdmin,
+  ensureFirebaseAuthForPublicFirestore,
+} from '@/lib/ensureFirebaseAuthForAdmin';
 import { Button } from '@/components/ui';
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
@@ -78,6 +81,7 @@ export function ValveAssemblyScheduleStatusPanel({
   const [listError, setListError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [subscriptionEpoch, setSubscriptionEpoch] = useState(0);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const [memoPreview, setMemoPreview] = useState<string | null>(null);
 
   const primarySortKey = useMemo(() => {
@@ -106,38 +110,57 @@ export function ValveAssemblyScheduleStatusPanel({
   }, [refreshing, categoriesReady, listReady]);
 
   useEffect(() => {
-    let unsubPrimary = () => {};
-    let unsubAll = () => {};
     let cancelled = false;
-    setCategoriesReady(false);
-
+    setFirebaseAuthReady(false);
     void (async () => {
       try {
         if (forAdmin) {
           await ensureFirebaseAuthForAdmin();
+        } else {
+          await ensureFirebaseAuthForPublicFirestore();
         }
+        if (!cancelled) setFirebaseAuthReady(true);
       } catch (e) {
-        console.error(e);
+        console.error('조립 일정 Firebase 인증 준비 오류:', e);
+        if (!cancelled) {
+          setFirebaseAuthReady(false);
+          setListReady(true);
+          setListError(
+            forAdmin
+              ? 'Firebase 로그인을 확인할 수 없습니다. 사용자·관리자 로그인 후 다시 시도해 주세요.'
+              : '데이터를 불러오려면 로그인이 필요합니다.'
+          );
+        }
       }
-      if (cancelled) return;
-      unsubPrimary = subscribeValveMaterialPrimaryCategories(
-        (items) => {
-          setPrimaryCategories(items);
-          setCategoriesReady(true);
-        },
-        () => setCategoriesReady(true)
-      );
-      unsubAll = subscribeAllValveMaterialCategories(setAllCategories);
     })();
-
     return () => {
       cancelled = true;
-      unsubPrimary();
-      unsubAll();
     };
   }, [forAdmin, subscriptionEpoch]);
 
   useEffect(() => {
+    if (!firebaseAuthReady) return;
+    let unsubPrimary = () => {};
+    let unsubAll = () => {};
+    setCategoriesReady(false);
+
+    unsubPrimary = subscribeValveMaterialPrimaryCategories(
+      (items) => {
+        setPrimaryCategories(items);
+        setCategoriesReady(true);
+      },
+      () => setCategoriesReady(true)
+    );
+    unsubAll = subscribeAllValveMaterialCategories(setAllCategories);
+
+    return () => {
+      unsubPrimary();
+      unsubAll();
+    };
+  }, [forAdmin, subscriptionEpoch, firebaseAuthReady]);
+
+  useEffect(() => {
+    if (!firebaseAuthReady) return;
     setListReady(false);
     const onData = (items: ValveAssemblySchedule[]) => {
       setSchedules(items);
@@ -155,7 +178,7 @@ export function ValveAssemblyScheduleStatusPanel({
     };
 
     return subscribeAllValveAssemblySchedules(primarySortKey, onData, onError);
-  }, [subscriptionEpoch, forAdmin, primarySortKey]);
+  }, [subscriptionEpoch, forAdmin, primarySortKey, firebaseAuthReady]);
 
   useEffect(() => {
     onBindRefresh?.(handleRefresh);

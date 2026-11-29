@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
+import { waitForFirebaseNonAnonymousUser } from '@/lib/ensureFirebaseAuthForAdmin';
 import { hasEffectiveAdminAccess, isBootstrapAdminEmail } from '@/lib/auth/adminBootstrap';
 import {
   ADMIN_NOTIF_CHECK_KEY,
@@ -344,7 +345,14 @@ export default function AdminLayout({
       }
 
       try {
-        const currentUser = auth.currentUser;
+        let currentUser = auth.currentUser;
+        if (!currentUser || currentUser.isAnonymous) {
+          try {
+            currentUser = await waitForFirebaseNonAnonymousUser(8_000);
+          } catch {
+            currentUser = auth.currentUser;
+          }
+        }
         if (!currentUser || currentUser.isAnonymous || currentUser.uid !== session.uid) {
           setIsAdminAuthenticated(false);
           setLoading(false);
@@ -397,7 +405,7 @@ export default function AdminLayout({
         return;
       }
     };
-    verifyAdmin();
+    void verifyAdmin();
   }, [router, pathname]);
 
   // 승인 대기 회원 수 실시간 구독

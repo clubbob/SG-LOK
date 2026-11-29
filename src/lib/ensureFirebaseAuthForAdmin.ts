@@ -2,23 +2,27 @@ import { onAuthStateChanged, signInAnonymously, type User } from 'firebase/auth'
 import { auth } from '@/lib/firebase';
 
 /**
- * 관리자 하위 페이지에서 Firestore 규칙이 `request.auth != null` 일 때,
- * 레이아웃의 익명 로그인보다 먼저 getDocs 가 나가면 permission-denied 가 납니다.
- * Firestore 호출 직전에 한 번 호출하세요.
+ * 관리자·Firestore 클라이언트 호출 전 비익명 Firebase 사용자 대기.
+ * signInAnonymously 는 사용하지 않음 — 관리자 레이아웃이 익명을 로그아웃으로 처리합니다.
  */
-/** 익명 로그인 없이 기존 세션(Firebase 이메일 등)만 대기 — 관리자 API 호출 전용 */
-export async function waitForFirebaseAuthUser(timeoutMs = 15_000): Promise<User> {
-  if (auth.currentUser) return auth.currentUser;
+export async function waitForFirebaseNonAnonymousUser(timeoutMs = 15_000): Promise<User> {
+  const existing = auth.currentUser;
+  if (existing && !existing.isAnonymous) return existing;
 
   return new Promise((resolve, reject) => {
     let unsub = () => {};
     const t = setTimeout(() => {
       unsub();
-      reject(new Error('Firebase 인증 대기 시간 초과'));
+      const user = auth.currentUser;
+      if (user && !user.isAnonymous) {
+        resolve(user);
+      } else {
+        reject(new Error('Firebase 인증 대기 시간 초과'));
+      }
     }, timeoutMs);
 
     unsub = onAuthStateChanged(auth, (user) => {
-      if (user) {
+      if (user && !user.isAnonymous) {
         clearTimeout(t);
         unsub();
         resolve(user);
@@ -27,13 +31,27 @@ export async function waitForFirebaseAuthUser(timeoutMs = 15_000): Promise<User>
   });
 }
 
+/** @deprecated 이름 호환 — waitForFirebaseNonAnonymousUser 과 동일 */
+export async function waitForFirebaseAuthUser(timeoutMs = 15_000): Promise<User> {
+  return waitForFirebaseNonAnonymousUser(timeoutMs);
+}
+
+/** 관리자 화면 Firestore 쓰기 전 호출 (이메일 등 실제 사용자만) */
 export async function ensureFirebaseAuthForAdmin(): Promise<void> {
+  await waitForFirebaseNonAnonymousUser();
+}
+
+/**
+ * 공개/일반 화면 Firestore 읽기 — 규칙이 auth != null 일 때만.
+ * 관리자 메뉴에서는 사용하지 마세요.
+ */
+export async function ensureFirebaseAuthForPublicFirestore(): Promise<void> {
   if (auth.currentUser) return;
 
   try {
     await signInAnonymously(auth);
   } catch {
-    // 익명 실패 시에도 onAuthStateChanged 로 이미 로그인된 세션을 기다림
+    // 익명 실패 시 onAuthStateChanged 로 대기
   }
 
   if (auth.currentUser) return;
@@ -43,7 +61,7 @@ export async function ensureFirebaseAuthForAdmin(): Promise<void> {
     const t = setTimeout(() => {
       unsub();
       reject(new Error('Firebase 인증 대기 시간 초과'));
-    }, 15000);
+    }, 15_000);
 
     unsub = onAuthStateChanged(auth, (user) => {
       if (user) {

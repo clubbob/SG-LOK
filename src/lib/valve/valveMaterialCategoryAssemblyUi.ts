@@ -1,5 +1,6 @@
 import { assemblySecondaryLabels, findSecondaryCategory } from '@/lib/valve/valveAssemblySpec';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
+import type { ValveMaterialStockRow } from '@/lib/valve/valveMaterialStock';
 import type { ValveMaterialStockFilterOptions } from '@/lib/valve/valveMaterialStock';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
 
@@ -226,18 +227,67 @@ export function validateCategoryAssemblyReceiptForm(
   return { ok: true };
 }
 
-/** 입·출고 등록 — 선택된 각 구성(바디·인써트·…)의 카테고리 ID (재고 말단별 1전표) */
+export type AssemblySpecIdsInput = {
+  bodyCategoryId?: string | null;
+  insertCategoryId?: string | null;
+  stemCategoryId?: string | null;
+  handleCategoryId?: string | null;
+  handleColorCategoryId?: string | null;
+};
+
+/**
+ * 바디(0)→인써트(1)→스템(2)→핸들(3) 순 재고 말단.
+ * 색상이 있으면 핸들 단독 경로는 쓰지 않고 색상 말단 1경로만.
+ */
+export function assemblySpecReceiptParts(
+  spec: AssemblySpecIdsInput
+): { leafId: string; assemblyPartOrder: number }[] {
+  const parts: { leafId: string; assemblyPartOrder: number }[] = [];
+  const push = (raw: string | null | undefined, assemblyPartOrder: number) => {
+    const leafId = typeof raw === 'string' ? raw.trim() : '';
+    if (leafId) parts.push({ leafId, assemblyPartOrder });
+  };
+  push(spec.bodyCategoryId, 0);
+  push(spec.insertCategoryId, 1);
+  push(spec.stemCategoryId, 2);
+  const colorId =
+    typeof spec.handleColorCategoryId === 'string' ? spec.handleColorCategoryId.trim() : '';
+  const handleId = typeof spec.handleCategoryId === 'string' ? spec.handleCategoryId.trim() : '';
+  if (colorId) {
+    push(colorId, 3);
+  } else if (handleId) {
+    push(handleId, 3);
+  }
+  return parts;
+}
+
+/** 입·출고 등록 — 구성별 말단 ID (재고와 동일 순서·경로) */
 export function categoryAssemblyReceiptLeafIds(form: AssemblySpecForm): string[] {
-  const ids = [
-    form.bodyCategoryId,
-    form.insertCategoryId,
-    form.stemCategoryId,
-    form.handleCategoryId,
-    form.handleColorCategoryId,
-  ]
-    .map((id) => (typeof id === 'string' ? id.trim() : ''))
-    .filter(Boolean);
-  return [...new Set(ids)];
+  return assemblySpecReceiptParts(form).map((p) => p.leafId);
+}
+
+/**
+ * Lever·Plastic 재고 — 색상 없는 핸들 단독 경로는 같은 핸들+색상 행이 있으면 목록에서 숨김
+ * (예전에 핸들·색상 이중 전표로 쌓인 잔고 정리용)
+ */
+export function shouldHideOrphanLeverHandleStockRow(
+  row: ValveMaterialStockRow,
+  allRows: ValveMaterialStockRow[]
+): boolean {
+  const L = assemblySecondaryLabels(row.primaryCategory);
+  if (row.secondaryCategory.trim() !== L.handle) return false;
+  if (row.quaternaryCategoryId.trim() || row.quaternaryCategory.trim()) return false;
+  if (!handleCategoryLabelRequiresColorTogether(row.tertiaryCategory)) return false;
+  const tertiaryId = row.tertiaryCategoryId.trim();
+  if (!tertiaryId) return false;
+  return allRows.some(
+    (other) =>
+      other.key !== row.key &&
+      other.primaryCategoryId === row.primaryCategoryId &&
+      other.secondaryCategoryId === row.secondaryCategoryId &&
+      other.tertiaryCategoryId === tertiaryId &&
+      Boolean(other.quaternaryCategoryId.trim() || other.quaternaryCategory.trim())
+  );
 }
 
 /** Lever·Plastic 핸들은 색상까지 한 쌍으로 등록 */
@@ -256,6 +306,36 @@ export function handleReceiptRequiresColorPair(
   return handleCategoryLabelRequiresColorTogether(handle.label);
 }
 
+export type AssemblyReceiptPartSlot = 'body' | 'insert' | 'stem' | 'handle';
+
+/** 전표 재고 경로가 바디·인써트·스템·핸들 중 어디인지 */
+export function receiptDocAssemblyPartSlot(
+  primaryCategoryLabel: string,
+  secondaryCategoryLabel: string
+): AssemblyReceiptPartSlot | null {
+  const L = assemblySecondaryLabels(primaryCategoryLabel);
+  const sec = secondaryCategoryLabel.trim();
+  if (sec === L.body) return 'body';
+  if (sec === L.insert) return 'insert';
+  if (sec === L.stem) return 'stem';
+  if (sec === L.handle) return 'handle';
+  return null;
+}
+
+/** 색상 카테고리가 선택한 핸들 하위인지 */
+export function handleColorBelongsToHandleCategory(
+  handleCategoryId: string,
+  handleColorCategoryId: string,
+  categories: ValveMaterialCategory[]
+): boolean {
+  const handleId = handleCategoryId.trim();
+  const colorId = handleColorCategoryId.trim();
+  if (!handleId || !colorId) return false;
+  const color = categories.find((c) => c.id === colorId);
+  if (!color) return false;
+  return color.parentId === handleId;
+}
+
 /** 선택 구성별 입·출고 등록 검증 */
 export function validateCategoryAssemblyMultiReceiptSubmit(
   form: AssemblySpecForm,
@@ -265,21 +345,103 @@ export function validateCategoryAssemblyMultiReceiptSubmit(
   if (leafIds.length === 0) {
     return { ok: false, message: '바디·인써트·스탬·핸들 중 입·출고할 품목을 선택하세요.' };
   }
-  if (handleReceiptRequiresColorPair(form, categories)) {
-    const handleInReceipt = Boolean(
-      form.handleCategoryId && leafIds.includes(form.handleCategoryId)
-    );
-    const colorInReceipt = Boolean(
-      form.handleColorCategoryId && leafIds.includes(form.handleColorCategoryId)
-    );
-    if (handleInReceipt && !colorInReceipt) {
-      return {
-        ok: false,
-        message: 'Lever·Plastic 핸들은 색상을 함께 선택해 등록해 주세요.',
-      };
-    }
+  if (handleReceiptRequiresColorPair(form, categories) && !form.handleColorCategoryId.trim()) {
+    return {
+      ok: false,
+      message: 'Lever·Plastic 핸들은 색상을 함께 선택해 등록해 주세요.',
+    };
+  }
+  if (
+    form.handleCategoryId &&
+    form.handleColorCategoryId &&
+    !handleColorBelongsToHandleCategory(
+      form.handleCategoryId,
+      form.handleColorCategoryId,
+      categories
+    )
+  ) {
+    return {
+      ok: false,
+      message: '선택한 색상이 핸들(사양)과 맞지 않습니다. 핸들과 색상을 한 쌍으로 선택해 주세요.',
+    };
   }
   return { ok: true };
+}
+
+/** 조립 일정 등록 시 구성품 출고 — 입고·재고와 동일 4경로(핸들+색상 1경로) */
+export function validateAssemblyScheduleMaterialOutbound(
+  spec: AssemblySpecIdsInput,
+  categories: ValveMaterialCategory[]
+): { ok: true; parts: ReturnType<typeof assemblySpecReceiptParts> } | { ok: false; message: string } {
+  const body = typeof spec.bodyCategoryId === 'string' ? spec.bodyCategoryId.trim() : '';
+  const insert = typeof spec.insertCategoryId === 'string' ? spec.insertCategoryId.trim() : '';
+  const stem = typeof spec.stemCategoryId === 'string' ? spec.stemCategoryId.trim() : '';
+  const handle = typeof spec.handleCategoryId === 'string' ? spec.handleCategoryId.trim() : '';
+  if (!body || !insert || !stem || !handle) {
+    return {
+      ok: false,
+      message: '조립 사양(Body·Insert·Stem·Handle)을 모두 선택해 주세요.',
+    };
+  }
+  const color = typeof spec.handleColorCategoryId === 'string' ? spec.handleColorCategoryId.trim() : '';
+  const requiresColor = handleReceiptRequiresColorPair(
+    {
+      ...EMPTY_CATEGORY_ASSEMBLY_FORM,
+      bodyCategoryId: body,
+      insertCategoryId: insert,
+      stemCategoryId: stem,
+      handleCategoryId: handle,
+      handleColorCategoryId: color,
+    },
+    categories
+  );
+  if (requiresColor && !color) {
+    return {
+      ok: false,
+      message: 'Lever·Plastic 핸들은 색상을 함께 선택해 주세요.',
+    };
+  }
+  if (requiresColor && color && !handleColorBelongsToHandleCategory(handle, color, categories)) {
+    return {
+      ok: false,
+      message: '선택한 색상이 핸들(사양)과 맞지 않습니다. 핸들과 색상을 한 쌍으로 다시 선택해 주세요.',
+    };
+  }
+  if (!requiresColor && color && handle && !handleColorBelongsToHandleCategory(handle, color, categories)) {
+    return {
+      ok: false,
+      message: '색상은 선택한 핸들에 연결된 항목만 선택할 수 있습니다.',
+    };
+  }
+  const parts = assemblySpecReceiptParts(spec);
+  if (parts.length !== 4) {
+    return { ok: false, message: '조립 출고에 필요한 구성 경로(4종)를 확인하지 못했습니다.' };
+  }
+  for (const { leafId } of parts) {
+    if (!categoryReceiptPathFromLeaf(categories, leafId)) {
+      return { ok: false, message: '선택한 구성의 재고 경로를 확인하지 못했습니다.' };
+    }
+  }
+  return { ok: true, parts };
+}
+
+/** 조립 출고 전표 1건 — 목록에 해당 부품 열만 채움(부품별 행 표시) */
+export function assemblySchedulePartDisplayColumns(
+  full: CategoryAssemblyColumns,
+  assemblyPartOrder: number
+): CategoryAssemblyColumns {
+  const base: CategoryAssemblyColumns = {
+    valveType: full.valveType,
+    body: '',
+    insert: '',
+    stem: '',
+    handle: '',
+    color: '',
+  };
+  if (assemblyPartOrder === 0) return { ...base, body: full.body };
+  if (assemblyPartOrder === 1) return { ...base, insert: full.insert };
+  if (assemblyPartOrder === 2) return { ...base, stem: full.stem };
+  return { ...base, handle: full.handle, color: full.color };
 }
 
 /** 내역 목록 표시용 — 폼에 고른 6열 라벨 (재고 경로와 별개) */

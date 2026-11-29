@@ -30,6 +30,7 @@ import {
 import {
   categoryAssemblyFilterToStockOptions,
   receiptLabelsToAssemblyColumns,
+  shouldHideOrphanLeverHandleStockRow,
   type CategoryAssemblyForm,
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import {
@@ -48,6 +49,7 @@ import {
   filterValveMaterialStockRows,
   parseValveMaterialReceiptDocForStock,
   sortValveMaterialStockRows,
+  shouldHideOutboundOnlyStockRow,
   valveMaterialStockAdjustmentNet,
   type ValveMaterialStockRow,
 } from '@/lib/valve/valveMaterialStock';
@@ -548,10 +550,13 @@ export function ValveMaterialStockPanel({
     [assemblyFilter, categories, primarySkipsSecondary]
   );
 
-  const visibleRows = useMemo(
-    () => filterValveMaterialStockRows(sortedStockRows, stockFilterOptions),
-    [sortedStockRows, stockFilterOptions]
-  );
+  const visibleRows = useMemo(() => {
+    const filtered = filterValveMaterialStockRows(sortedStockRows, stockFilterOptions);
+    return filtered.filter(
+      (row) =>
+        !shouldHideOrphanLeverHandleStockRow(row, filtered) && !shouldHideOutboundOnlyStockRow(row)
+    );
+  }, [sortedStockRows, stockFilterOptions]);
 
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / STOCK_ITEMS_PER_PAGE));
   const effectivePage = Math.min(listPage, totalPages);

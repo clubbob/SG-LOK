@@ -10,8 +10,13 @@ import {
 } from '@/lib/valve/valveAssemblySchedule';
 import {
   appendAssemblyScheduleMaterialOutboundsToBatch,
+  assemblyScheduleOutboundParts,
   loadAllValveMaterialCategories,
+  validateAssemblyScheduleStockPathsHaveInbound,
 } from '@/lib/valve/valveAssemblyScheduleMaterialOutbound';
+import { deleteAssemblyScheduleFully } from '@/lib/valve/valveAssemblyScheduleDelete';
+import { validateAssemblyScheduleMaterialOutbound } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 
 export const dynamic = 'force-dynamic';
 
@@ -113,22 +118,42 @@ export async function POST(request: NextRequest) {
   const handleCategoryId = optionalId(body.handleCategoryId);
   const handleColorCategoryId = optionalId(body.handleColorCategoryId);
 
-  if (bodyCategoryId || insertCategoryId || stemCategoryId || handleCategoryId) {
-    if (!bodyCategoryId || !insertCategoryId || !stemCategoryId || !handleCategoryId) {
-      return NextResponse.json(
-        { message: '조립 사양(Body·Insert·Stem·Handle)을 모두 선택해 주세요.' },
-        { status: 400 }
-      );
-    }
-  }
-
   try {
     const db = getAdminDb();
+    const categories = await loadAllValveMaterialCategories(db);
+    const primaryRow = categories.find((c) => c.id === primaryCategoryId);
+    const primarySkipsSecondary = primaryRow
+      ? valveMaterialPrimarySkipsSecondary(primaryRow.label)
+      : false;
+
+    if (!primarySkipsSecondary) {
+      const outboundCheck = validateAssemblyScheduleMaterialOutbound(
+        {
+          bodyCategoryId,
+          insertCategoryId,
+          stemCategoryId,
+          handleCategoryId,
+          handleColorCategoryId,
+        },
+        categories
+      );
+      if (!outboundCheck.ok) {
+        return NextResponse.json({ message: outboundCheck.message }, { status: 400 });
+      }
+      const stockPaths = await validateAssemblyScheduleStockPathsHaveInbound(
+        db,
+        outboundCheck.parts,
+        categories
+      );
+      if (!stockPaths.ok) {
+        return NextResponse.json({ message: stockPaths.message }, { status: 400 });
+      }
+    }
+
     const sortOrder = await nextSortOrderForPrimary(primaryCategoryId);
     const scheduleRef = db.collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).doc();
     const scheduleMemo = typeof body.memo === 'string' ? body.memo.trim() : '';
 
-    const categories = await loadAllValveMaterialCategories(db);
     const batch = db.batch();
     batch.set(scheduleRef, {
       primaryCategoryId,
@@ -154,10 +179,27 @@ export async function POST(request: NextRequest) {
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    appendAssemblyScheduleMaterialOutboundsToBatch(
-      batch,
-      db,
-      {
+    let outboundWritten = 0;
+    if (!primarySkipsSecondary) {
+      outboundWritten = appendAssemblyScheduleMaterialOutboundsToBatch(
+        batch,
+        db,
+        {
+          scheduleId: scheduleRef.id,
+          primaryCategoryId,
+          bodyCategoryId,
+          insertCategoryId,
+          stemCategoryId,
+          handleCategoryId,
+          handleColorCategoryId,
+          quantity,
+          plannedDateStart,
+          valveModel,
+          createdBy: admin.uid,
+        },
+        categories
+      );
+      const expectedParts = assemblyScheduleOutboundParts({
         scheduleId: scheduleRef.id,
         primaryCategoryId,
         bodyCategoryId,
@@ -169,9 +211,14 @@ export async function POST(request: NextRequest) {
         plannedDateStart,
         valveModel,
         createdBy: admin.uid,
-      },
-      categories
-    );
+      }).length;
+      if (outboundWritten !== expectedParts) {
+        return NextResponse.json(
+          { message: '조립 구성품 출고 반영에 실패했습니다. 사양·재고 경로를 확인해 주세요.' },
+          { status: 500 }
+        );
+      }
+    }
     await batch.commit();
 
     return NextResponse.json({ id: scheduleRef.id, message: '조립 일정을 등록했습니다.' });
@@ -197,6 +244,27 @@ export async function PATCH(request: NextRequest) {
   const id = typeof body.id === 'string' ? body.id.trim() : '';
   if (!id) {
     return NextResponse.json({ message: 'id가 필요합니다.' }, { status: 400 });
+  }
+
+  if (body.active === false) {
+    try {
+      const db = getAdminDb();
+      const ref = db.collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        return NextResponse.json({ message: '조립 일정을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      const outboundCount = await deleteAssemblyScheduleFully(db, id);
+      return NextResponse.json({
+        message:
+          outboundCount > 0
+            ? `삭제했습니다. 조립 출고 내역 ${outboundCount}건도 함께 제거했습니다.`
+            : '삭제했습니다.',
+      });
+    } catch (e) {
+      console.error('조립 일정 삭제 오류:', e);
+      return NextResponse.json({ message: '조립 일정 삭제에 실패했습니다.' }, { status: 500 });
+    }
   }
 
   const updates: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
@@ -311,6 +379,43 @@ export async function PATCH(request: NextRequest) {
         : typeof existing.plannedDateEnd === 'string'
           ? existing.plannedDateEnd.trim()
           : '';
+    const primaryCategoryId =
+      typeof existing.primaryCategoryId === 'string' ? existing.primaryCategoryId.trim() : '';
+    const categories = await loadAllValveMaterialCategories(getAdminDb());
+    const primaryRow = categories.find((c) => c.id === primaryCategoryId);
+    const primarySkipsSecondary = primaryRow
+      ? valveMaterialPrimarySkipsSecondary(primaryRow.label)
+      : false;
+
+    if (updates.active !== false && !primarySkipsSecondary) {
+      const mergedSpec = {
+        bodyCategoryId:
+          updates.bodyCategoryId !== undefined
+            ? optionalId(updates.bodyCategoryId)
+            : optionalId(existing.bodyCategoryId),
+        insertCategoryId:
+          updates.insertCategoryId !== undefined
+            ? optionalId(updates.insertCategoryId)
+            : optionalId(existing.insertCategoryId),
+        stemCategoryId:
+          updates.stemCategoryId !== undefined
+            ? optionalId(updates.stemCategoryId)
+            : optionalId(existing.stemCategoryId),
+        handleCategoryId:
+          updates.handleCategoryId !== undefined
+            ? optionalId(updates.handleCategoryId)
+            : optionalId(existing.handleCategoryId),
+        handleColorCategoryId:
+          updates.handleColorCategoryId !== undefined
+            ? optionalId(updates.handleColorCategoryId)
+            : optionalId(existing.handleColorCategoryId),
+      };
+      const specCheck = validateAssemblyScheduleMaterialOutbound(mergedSpec, categories);
+      if (!specCheck.ok) {
+        return NextResponse.json({ message: specCheck.message }, { status: 400 });
+      }
+    }
+
     if (updates.active !== false) {
       const mergedQuantity =
         typeof updates.quantity === 'number' && Number.isFinite(updates.quantity)

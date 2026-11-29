@@ -97,6 +97,24 @@ export function subscribeAllValveAssemblySchedules(
   );
 }
 
+/** 자재 출고 내역 — 조립 일정 사양 표시 보강용(비활성 포함) */
+export function subscribeValveAssemblySchedulesForMaterialDisplay(
+  onData: (items: ValveAssemblySchedule[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, VALVE_ASSEMBLY_SCHEDULES_COLLECTION),
+    (snap) => {
+      onData(snap.docs.map((d) => docToSchedule(d.id, d.data() as Record<string, unknown>)));
+    },
+    (err) => {
+      console.error('조립 일정(자재 표시) 조회 오류:', err);
+      onData([]);
+      onError?.(err);
+    }
+  );
+}
+
 export function subscribeValveAssemblySchedulesByPrimary(
   primaryCategoryId: string,
   onData: (items: ValveAssemblySchedule[]) => void,

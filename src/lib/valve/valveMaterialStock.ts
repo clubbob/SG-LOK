@@ -6,6 +6,7 @@ import {
   type ValveMaterialCategory,
   type ValveMaterialMovementType,
 } from '@/lib/valve/valveMaterialCategory';
+import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
 
 export function parseValveMaterialReceiptDocForStock(
   data: Record<string, unknown>
@@ -146,49 +147,39 @@ export function aggregateValveMaterialStock(
   return [...map.values()];
 }
 
-function categorySortTuple(
-  row: ValveMaterialStockRow,
-  byId: Map<string, ValveMaterialCategory>
-): number[] {
-  const ids = [
-    row.primaryCategoryId,
-    row.secondaryCategoryId,
-    row.tertiaryCategoryId,
-    row.quaternaryCategoryId,
-  ].filter(Boolean);
-
-  if (ids.length === 0) {
-    return [9999, 9999, 9999, 9999];
-  }
-
-  return ids.map((id) => {
-    const cat = byId.get(id);
-    if (!cat) return 9999;
-    return cat.sortOrder * 10_000 + cat.level;
-  });
+/** 재고 행 — 바디 0 … 핸들 3 (입·출고 내역과 동일 기준) */
+export function valveMaterialStockDisplayPartOrder(row: ValveMaterialStockRow): number {
+  const L = assemblySecondaryLabels(row.primaryCategory);
+  const sec = row.secondaryCategory.trim();
+  if (sec === L.body) return 0;
+  if (sec === L.insert) return 1;
+  if (sec === L.stem) return 2;
+  if (sec === L.handle) return 3;
+  return 99;
 }
 
+/** 입고 없이 출고만 있는 경로(조립 등) — 재고 현황 목록에서 제외 */
+export function shouldHideOutboundOnlyStockRow(row: ValveMaterialStockRow): boolean {
+  if (row.inboundTotal > 0) return false;
+  return row.outboundTotal > 0;
+}
+
+/** 제품별 구성 역순(핸들 위·바디 아래), 같은 부품은 사양 라벨 순 */
 export function sortValveMaterialStockRows(
   rows: ValveMaterialStockRow[],
-  categories: ValveMaterialCategory[]
+  _categories: ValveMaterialCategory[]
 ): ValveMaterialStockRow[] {
-  const byId = new Map(categories.map((c) => [c.id, c]));
   return [...rows].sort((a, b) => {
-    const recent = (b.lastUpdatedAtMs ?? 0) - (a.lastUpdatedAtMs ?? 0);
-    if (recent !== 0) return recent;
-    const ta = categorySortTuple(a, byId);
-    const tb = categorySortTuple(b, byId);
-    for (let i = 0; i < Math.max(ta.length, tb.length); i++) {
-      const diff = (ta[i] ?? 9999) - (tb[i] ?? 9999);
-      if (diff !== 0) return diff;
-    }
-    const labelA = [a.primaryCategory, a.secondaryCategory, a.tertiaryCategory, a.quaternaryCategory].join(
-      '\0'
-    );
-    const labelB = [b.primaryCategory, b.secondaryCategory, b.tertiaryCategory, b.quaternaryCategory].join(
-      '\0'
-    );
-    return labelA.localeCompare(labelB, 'ko');
+    const byProduct = a.primaryCategory.localeCompare(b.primaryCategory, 'ko');
+    if (byProduct !== 0) return byProduct;
+    const partA = valveMaterialStockDisplayPartOrder(a);
+    const partB = valveMaterialStockDisplayPartOrder(b);
+    if (partA !== partB) return partB - partA;
+    const specA = [a.tertiaryCategory, a.quaternaryCategory].join('\0');
+    const specB = [b.tertiaryCategory, b.quaternaryCategory].join('\0');
+    const bySpec = specA.localeCompare(specB, 'ko');
+    if (bySpec !== 0) return bySpec;
+    return a.key.localeCompare(b.key);
   });
 }
 

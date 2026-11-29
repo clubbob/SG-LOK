@@ -17,7 +17,20 @@ import {
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import { valveMaterialSelectClassName, type ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
-import { handleReceiptRequiresColorPair } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import {
+  handleReceiptRequiresColorPair,
+  validateAssemblyScheduleMaterialOutbound,
+} from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import {
+  VALVE_ADMIN_FORM_ACTIONS_COL,
+  VALVE_ADMIN_FORM_FOOTER_GRID,
+  VALVE_ADMIN_FORM_MEMO_COL,
+} from '@/lib/valve/valveAdminFormLayout';
+import {
+  VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP,
+  asmScheduleListTd,
+  asmScheduleListTh,
+} from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
@@ -82,13 +95,6 @@ function formatCreatedAtCompact(ms: number): string {
   const m = String(d.getMinutes()).padStart(2, '0');
   return `${yy}.${mm}.${dd} ${h}:${m}`;
 }
-
-const ASM_LIST_TH =
-  'px-2.5 py-1.5 text-left text-xs font-medium text-gray-700 whitespace-nowrap align-middle first:pl-4 last:pr-4';
-const ASM_LIST_TD =
-  'max-w-0 truncate px-2.5 py-1.5 text-xs text-gray-600 whitespace-nowrap align-middle first:pl-4 last:pr-4';
-const ASM_LIST_TD_FIT =
-  'px-2.5 py-1.5 text-xs text-gray-600 whitespace-nowrap align-middle first:pl-4 last:pr-4';
 
 function legacySpecLabel(
   items: ValveMaterialCategory[],
@@ -345,10 +351,20 @@ export default function AdminValveAssemblySchedulePage() {
         setError(`${VALVE_ASSEMBLY_FORM_LABELS.handle} 사양을 선택해 주세요.`);
         return false;
       }
-      if (handleReceiptRequiresColorPair(form, allCategories) && !form.handleColorCategoryId) {
-        setError(
-          `Lever·Plastic ${VALVE_ASSEMBLY_FORM_LABELS.handle}은 ${VALVE_ASSEMBLY_FORM_LABELS.color}을 함께 선택해 주세요.`
-        );
+    }
+    if (!primarySkipsSecondary) {
+      const specCheck = validateAssemblyScheduleMaterialOutbound(
+        {
+          bodyCategoryId: form.bodyCategoryId,
+          insertCategoryId: form.insertCategoryId,
+          stemCategoryId: form.stemCategoryId,
+          handleCategoryId: form.handleCategoryId,
+          handleColorCategoryId: form.handleColorCategoryId,
+        },
+        allCategories
+      );
+      if (!specCheck.ok) {
+        setError(specCheck.message);
         return false;
       }
     }
@@ -419,6 +435,7 @@ export default function AdminValveAssemblySchedulePage() {
           setError(data?.message || '등록에 실패했습니다.');
           return;
         }
+        setSuccess(data?.message?.trim() || '조립 일정을 등록했습니다.');
         resetRegistrationForm();
       }
     } catch (err) {
@@ -709,7 +726,7 @@ export default function AdminValveAssemblySchedulePage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className={VALVE_ADMIN_FORM_FOOTER_GRID}>
               <DateInput
                 label="조립 일정 (시작)"
                 value={form.plannedDateStart}
@@ -722,7 +739,7 @@ export default function AdminValveAssemblySchedulePage() {
                 onChange={(e) => setForm((p) => ({ ...p, plannedDateEnd: e.target.value }))}
                 required
               />
-              <div className="sm:col-span-2 lg:col-span-3">
+              <div className={VALVE_ADMIN_FORM_MEMO_COL}>
                 <Input
                   label="비고 (선택)"
                   value={form.memo}
@@ -730,7 +747,7 @@ export default function AdminValveAssemblySchedulePage() {
                 />
               </div>
 
-              <div className="flex flex-wrap justify-end gap-2 pb-0.5 sm:col-span-2 lg:col-span-3">
+              <div className={VALVE_ADMIN_FORM_ACTIONS_COL}>
                 <Button type="submit" disabled={saving}>
                   {saving ? '저장 중…' : editingId ? '저장' : '등록'}
                 </Button>
@@ -764,116 +781,114 @@ export default function AdminValveAssemblySchedulePage() {
         ) : schedules.length === 0 ? (
           <p className="p-8 text-center text-gray-500">등록된 조립 일정이 없습니다.</p>
         ) : (
-          <div className="overflow-x-auto">
-              <table className="w-full min-w-[68rem] table-fixed divide-y divide-gray-200">
+          <div className="min-w-0 overflow-x-auto">
+              <table className="w-full table-fixed divide-y divide-gray-200 border-collapse">
                 <colgroup>
-                  <col className="w-9" />
-                  <col className="w-[5.75rem]" />
-                  <col className="w-11" />
-                  <col className="w-14" />
-                  <col className="w-[14%]" />
-                  <col className="w-12" />
-                  <col className="w-[10%]" />
-                  <col className="w-[5.5%]" />
-                  <col className="w-[5.5%]" />
-                  <col className="w-[4.5%]" />
-                  <col className="w-[6%]" />
-                  <col className="w-[5%]" />
-                  <col className="w-[5.5rem]" />
-                  <col className="w-[5.5rem]" />
-                  <col className="w-12" />
-                  <col className="w-[8.5rem]" />
+                  {VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP.map((pct, i) => (
+                    <col key={i} style={{ width: `${pct}%` }} />
+                  ))}
                 </colgroup>
                 <thead className="bg-gray-50">
                   <tr>
-                    <th className={ASM_LIST_TH}>No.</th>
-                    <th className={ASM_LIST_TH}>등록일시</th>
-                    <th className={ASM_LIST_TH}>목적</th>
-                    <th className={ASM_LIST_TH}>고객사</th>
-                    <th className={ASM_LIST_TH}>제품 코드</th>
-                    <th className={`${ASM_LIST_TH} text-right`}>수량</th>
-                    <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.valveType}</th>
-                    <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
-                    <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
-                    <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
-                    <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
-                    <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
-                    <th className={ASM_LIST_TH}>조립 시작</th>
-                    <th className={ASM_LIST_TH}>조립 종료</th>
-                    <th className={`${ASM_LIST_TH} text-center`}>비고</th>
-                    <th className={ASM_LIST_TH}>관리</th>
+                    <th className={asmScheduleListTh('no')}>No.</th>
+                    <th className={asmScheduleListTh('registered')}>등록일시</th>
+                    <th className={asmScheduleListTh('reason')}>목적</th>
+                    <th className={asmScheduleListTh('customer')}>고객사</th>
+                    <th className={asmScheduleListTh('code')}>제품 코드</th>
+                    <th className={asmScheduleListTh('qty')}>수량</th>
+                    <th className={asmScheduleListTh('product')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
+                    </th>
+                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
+                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
+                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
+                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
+                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
+                    <th className={asmScheduleListTh('date')}>조립 시작</th>
+                    <th className={asmScheduleListTh('date')}>조립 종료</th>
+                    <th className={asmScheduleListTh('memo')}>비고</th>
+                    <th className={asmScheduleListTh('actions')}>관리</th>
                   </tr>
                 </thead>
                   <tbody className="divide-y divide-gray-100">
                     {schedules.map((row, index) => (
                       <tr key={row.id} className="hover:bg-gray-50/80">
-                        <td className={`${ASM_LIST_TD_FIT} tabular-nums text-gray-900`}>{index + 1}</td>
-                        <td className={ASM_LIST_TD} title={formatCreatedAt(row.createdAtMs)}>
+                        <td className={asmScheduleListTd('no', 'text-gray-900')}>{index + 1}</td>
+                        <td
+                          className={asmScheduleListTd('registered', 'text-gray-700')}
+                          title={formatCreatedAt(row.createdAtMs)}
+                        >
                           {formatCreatedAtCompact(row.createdAtMs)}
                         </td>
-                        <td className={ASM_LIST_TD}>{VALVE_ASSEMBLY_REASON_LABELS[row.reason]}</td>
-                        <td className={ASM_LIST_TD} title={row.customerOrderRef}>
+                        <td className={asmScheduleListTd('reason')}>
+                          {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
+                        </td>
+                        <td className={asmScheduleListTd('customer')} title={row.customerOrderRef}>
                           {row.customerOrderRef}
                         </td>
-                        <td className={`${ASM_LIST_TD} font-medium text-gray-900`} title={row.valveModel}>
+                        <td className={asmScheduleListTd('code', 'font-medium text-gray-900')} title={row.valveModel}>
                           {row.valveModel}
                         </td>
-                        <td className={`${ASM_LIST_TD_FIT} tabular-nums text-right text-gray-900`}>
-                          {row.quantity}
-                        </td>
+                        <td className={asmScheduleListTd('qty', 'text-gray-900')}>{row.quantity}</td>
                         <td
-                          className={ASM_LIST_TD}
+                          className={asmScheduleListTd('product', 'text-gray-900')}
                           title={categoryLabel(primaryCategories, row.primaryCategoryId)}
                         >
                           {categoryLabel(primaryCategories, row.primaryCategoryId)}
                         </td>
                         <td
-                              className={ASM_LIST_TD}
-                              title={
-                                row.bodyCategoryId
-                                  ? categoryLabel(allCategories, row.bodyCategoryId)
-                                  : legacySpecLabel(allCategories, row)
-                              }
-                            >
-                              {row.bodyCategoryId
-                                ? categoryLabel(allCategories, row.bodyCategoryId)
-                                : legacySpecLabel(allCategories, row)}
-                            </td>
-                            <td
-                              className={ASM_LIST_TD}
-                              title={categoryLabel(allCategories, row.insertCategoryId)}
-                            >
-                              {row.insertCategoryId
-                                ? categoryLabel(allCategories, row.insertCategoryId)
-                                : ''}
-                            </td>
-                            <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.stemCategoryId)}>
-                              {row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : ''}
-                            </td>
-                            <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.handleCategoryId)}>
-                              {row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : ''}
-                            </td>
-                            <td
-                              className={ASM_LIST_TD}
-                              title={categoryLabel(allCategories, row.handleColorCategoryId)}
-                            >
-                              {row.handleColorCategoryId
-                                ? categoryLabel(allCategories, row.handleColorCategoryId)
-                                : ''}
-                            </td>
-                            <td className={ASM_LIST_TD}>{row.plannedDateStart || row.plannedDate}</td>
-                            <td className={ASM_LIST_TD}>{row.plannedDateEnd}</td>
-                            <td className={`${ASM_LIST_TD_FIT} text-center`}>
-                              <button
-                                type="button"
-                                className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
-                                disabled={!row.memo.trim()}
-                                onClick={() => setMemoPreview(row.memo)}
-                              >
-                                보기
-                              </button>
-                            </td>
-                            <td className={ASM_LIST_TD_FIT}>
+                          className={asmScheduleListTd('part')}
+                          title={
+                            row.bodyCategoryId
+                              ? categoryLabel(allCategories, row.bodyCategoryId)
+                              : legacySpecLabel(allCategories, row)
+                          }
+                        >
+                          {row.bodyCategoryId
+                            ? categoryLabel(allCategories, row.bodyCategoryId)
+                            : legacySpecLabel(allCategories, row)}
+                        </td>
+                        <td
+                          className={asmScheduleListTd('part')}
+                          title={categoryLabel(allCategories, row.insertCategoryId)}
+                        >
+                          {row.insertCategoryId ? categoryLabel(allCategories, row.insertCategoryId) : ''}
+                        </td>
+                        <td
+                          className={asmScheduleListTd('part')}
+                          title={categoryLabel(allCategories, row.stemCategoryId)}
+                        >
+                          {row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : ''}
+                        </td>
+                        <td
+                          className={asmScheduleListTd('part')}
+                          title={categoryLabel(allCategories, row.handleCategoryId)}
+                        >
+                          {row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : ''}
+                        </td>
+                        <td
+                          className={asmScheduleListTd('part')}
+                          title={categoryLabel(allCategories, row.handleColorCategoryId)}
+                        >
+                          {row.handleColorCategoryId
+                            ? categoryLabel(allCategories, row.handleColorCategoryId)
+                            : ''}
+                        </td>
+                        <td className={asmScheduleListTd('date', 'text-gray-900')}>
+                          {row.plannedDateStart || row.plannedDate}
+                        </td>
+                        <td className={asmScheduleListTd('date', 'text-gray-900')}>{row.plannedDateEnd}</td>
+                        <td className={asmScheduleListTd('memo')}>
+                          <button
+                            type="button"
+                            className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
+                            disabled={!row.memo.trim()}
+                            onClick={() => setMemoPreview(row.memo)}
+                          >
+                            보기
+                          </button>
+                        </td>
+                        <td className={asmScheduleListTd('actions')}>
                               <div className="inline-flex flex-row flex-nowrap items-center gap-1.5">
                                 <Button
                                   type="button"

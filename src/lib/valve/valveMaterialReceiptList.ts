@@ -1,14 +1,20 @@
 import {
+  assemblySchedulePartDisplayColumns,
+  categoryAssemblyFormDisplayColumns,
   mergeCategoryAssemblyColumns,
   receiptLabelsToAssemblyColumns,
   type CategoryAssemblyColumns,
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import {
   parseValveMaterialMovementType,
   VALVE_MATERIAL_MOVEMENT_IN,
+  VALVE_MATERIAL_MOVEMENT_OUT,
   type ValveMaterialMovementType,
 } from '@/lib/valve/valveMaterialCategory';
+import type { ValveAssemblySchedule } from '@/lib/valve/valveAssemblySchedule';
 import type { ValveMaterialStockFilterOptions } from '@/lib/valve/valveMaterialStock';
+import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
 
 /** 입·출고일(YYYY-MM-DD) 기준 기간 포함 여부. from/to 비우면 해당쪽 무제한 */
 export function receiptOnInDateRange(
@@ -136,15 +142,72 @@ export type ValveMaterialReceiptDisplayRow = {
   balanceBefore: number | null;
   balanceAfter: number | null;
   sourceIds: string[];
+  assemblyScheduleId: string;
 };
+
+function isAssemblyScheduleOutboundReceipt(row: ValveMaterialReceiptSourceRow): boolean {
+  if (row.movementType !== VALVE_MATERIAL_MOVEMENT_OUT) return false;
+  if (row.assemblyPartOrder != null) return true;
+  return row.memo.includes('조립 일정 출고');
+}
+
+/** 같은 조립 배치에서 scheduleId 가 빠진 전표를 묶을 때 쓰는 지문 */
+function assemblyScheduleOutboundBurstKey(row: ValveMaterialReceiptSourceRow): string | null {
+  if (!isAssemblyScheduleOutboundReceipt(row)) return null;
+  return [row.receivedOn.trim(), String(row.quantity), row.memo.trim(), row.createdAtText.trim()].join(
+    '\u0001'
+  );
+}
+
+/** 조립 출고 — 일부 전표에만 assemblyScheduleId 가 있는 경우 같은 배치로 묶음(표시·삭제 누락 방지) */
+export function linkOrphanAssemblyScheduleOutboundRows(
+  rows: ValveMaterialReceiptSourceRow[]
+): ValveMaterialReceiptSourceRow[] {
+  const burstToScheduleId = new Map<string, string>();
+  const ambiguousBursts = new Set<string>();
+
+  for (const row of rows) {
+    const burst = assemblyScheduleOutboundBurstKey(row);
+    if (!burst) continue;
+    const scheduleId = row.assemblyScheduleId.trim();
+    if (!scheduleId) continue;
+    const existing = burstToScheduleId.get(burst);
+    if (existing && existing !== scheduleId) {
+      ambiguousBursts.add(burst);
+    } else {
+      burstToScheduleId.set(burst, scheduleId);
+    }
+  }
+
+  return rows.map((row) => {
+    if (row.assemblyScheduleId.trim()) return row;
+    const burst = assemblyScheduleOutboundBurstKey(row);
+    if (!burst || ambiguousBursts.has(burst)) return row;
+    const scheduleId = burstToScheduleId.get(burst);
+    if (!scheduleId) return row;
+    return { ...row, assemblyScheduleId: scheduleId };
+  });
+}
 
 function displayGroupKey(row: ValveMaterialReceiptSourceRow): string {
   const explicit = row.registrationGroupId.trim();
-  if (explicit) return `id:${explicit}`;
+  if (explicit) return `reg:${explicit}`;
   return `single:${row.id}`;
 }
 
-/** 입·출고 내역 — 일시 최신순, 같은 조립 출고 묶음은 바디→인써트→스템→핸들 순 */
+/** 전표 경로(2차 카테고리) 기준 구성 열 순서 — 바디 0 … 핸들 3 */
+export function receiptDisplayPartOrder(row: ValveMaterialReceiptSourceRow): number {
+  if (row.assemblyPartOrder != null) return row.assemblyPartOrder;
+  const L = assemblySecondaryLabels(row.primaryCategory);
+  const sec = row.secondaryCategory.trim();
+  if (sec === L.body) return 0;
+  if (sec === L.insert) return 1;
+  if (sec === L.stem) return 2;
+  if (sec === L.handle) return 3;
+  return 99;
+}
+
+/** 입·출고 내역 — 일시·등록 최신이 위; 조립 출고 묶음은 차감 순 역순 표시(바디가 아래·먼저) */
 export function sortValveMaterialReceiptSourceRowsForDisplay(
   rows: ValveMaterialReceiptSourceRow[]
 ): ValveMaterialReceiptSourceRow[] {
@@ -155,16 +218,65 @@ export function sortValveMaterialReceiptSourceRowsForDisplay(
     if (byCreated !== 0) return byCreated;
     const asmA = a.assemblyScheduleId.trim();
     const asmB = b.assemblyScheduleId.trim();
-    if (asmA && asmA === asmB) {
-      const oA = a.assemblyPartOrder ?? 99;
-      const oB = b.assemblyPartOrder ?? 99;
-      if (oA !== oB) return oA - oB;
+    if (asmA !== asmB) {
+      if (asmA && asmB) return asmB.localeCompare(asmA);
+      if (asmA) return -1;
+      if (asmB) return 1;
+    }
+    const partA = receiptDisplayPartOrder(a);
+    const partB = receiptDisplayPartOrder(b);
+    if (partA !== partB) {
+      if (asmA && asmA === asmB) return partB - partA;
+      return partB - partA;
     }
     return b.id.localeCompare(a.id);
   });
 }
 
-/** registrationGroupId 가 있는 전표만 한 줄로 묶음 (한 번에 여러 구성 입·출고) */
+export function scheduleToAssemblyDisplayColumns(
+  schedule: ValveAssemblySchedule,
+  categories: ValveMaterialCategory[]
+): CategoryAssemblyColumns {
+  const primaryLabel =
+    (categories.find((c) => c.id === schedule.primaryCategoryId)?.label ?? schedule.valveModel.trim()) ||
+    '—';
+  return categoryAssemblyFormDisplayColumns(
+    {
+      primaryCategoryId: schedule.primaryCategoryId,
+      bodyCategoryId: schedule.bodyCategoryId ?? '',
+      insertCategoryId: schedule.insertCategoryId ?? '',
+      stemCategoryId: schedule.stemCategoryId ?? '',
+      handleCategoryId: schedule.handleCategoryId ?? '',
+      handleColorCategoryId: schedule.handleColorCategoryId ?? '',
+      label: primaryLabel,
+    },
+    categories,
+    primaryLabel
+  );
+}
+
+/** 출고 내역 — 조립 일정 연동 전표에 부품별 표시 열 보강(기존 데이터·displayAssembly 없음 대비) */
+export function enrichAssemblyScheduleOutboundSourceRows(
+  rows: ValveMaterialReceiptSourceRow[],
+  schedulesById: Map<string, ValveAssemblySchedule>,
+  categories: ValveMaterialCategory[]
+): ValveMaterialReceiptSourceRow[] {
+  const linked = linkOrphanAssemblyScheduleOutboundRows(rows);
+  return linked.map((row) => {
+    if (row.displayAssembly) return row;
+    const scheduleId = row.assemblyScheduleId.trim();
+    if (!scheduleId || row.assemblyPartOrder == null) return row;
+    const schedule = schedulesById.get(scheduleId);
+    if (!schedule) return row;
+    const full = scheduleToAssemblyDisplayColumns(schedule, categories);
+    return {
+      ...row,
+      displayAssembly: assemblySchedulePartDisplayColumns(full, row.assemblyPartOrder),
+    };
+  });
+}
+
+/** registrationGroupId 가 같은 전표만 한 줄로 묶음. 조립 출고는 부품별로 각각 한 행 */
 export function groupValveMaterialReceiptListRows(
   rows: ValveMaterialReceiptSourceRow[]
 ): ValveMaterialReceiptDisplayRow[] {
@@ -180,7 +292,9 @@ export function groupValveMaterialReceiptListRows(
   }
 
   return bucketOrder.map((key) => {
-    const members = buckets.get(key)!;
+    const members = [...buckets.get(key)!].sort(
+      (a, b) => receiptDisplayPartOrder(a) - receiptDisplayPartOrder(b)
+    );
     const first = members[0];
     const assembly = mergeCategoryAssemblyColumns(...members.map(receiptRowAssemblyColumns));
     return {
@@ -195,6 +309,7 @@ export function groupValveMaterialReceiptListRows(
       balanceBefore: first.balanceBefore,
       balanceAfter: first.balanceAfter,
       sourceIds: members.map((m) => m.id),
+      assemblyScheduleId: members.map((m) => m.assemblyScheduleId.trim()).find(Boolean) ?? '',
     };
   });
 }

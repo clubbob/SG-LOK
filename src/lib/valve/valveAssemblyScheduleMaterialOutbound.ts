@@ -1,6 +1,12 @@
 import type { Firestore, WriteBatch } from 'firebase-admin/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
-import { categoryReceiptPathFromLeaf } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import {
+  assemblySchedulePartDisplayColumns,
+  assemblySpecReceiptParts,
+  categoryAssemblyFormDisplayColumns,
+  categoryReceiptPathFromLeaf,
+  type AssemblySpecIdsInput,
+} from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import {
   VALVE_MATERIAL_MOVEMENT_OUT,
   VALVE_MATERIAL_CATEGORIES_COLLECTION,
@@ -30,26 +36,18 @@ export type AssemblyScheduleOutboundSource = {
   createdBy: string;
 };
 
-/** 조립 출고 1건당 말단 ID — 바디→인써트→스템→핸들(색상 있으면 색상 말단 1전표만) */
+/** 조립 출고 말단 — 입·출고 등록과 동일 (`assemblySpecReceiptParts`) */
 export function assemblyScheduleOutboundParts(
   src: AssemblyScheduleOutboundSource
 ): { leafId: string; assemblyPartOrder: number }[] {
-  const parts: { leafId: string; assemblyPartOrder: number }[] = [];
-  const push = (id: string | null | undefined, assemblyPartOrder: number) => {
-    const leafId = typeof id === 'string' ? id.trim() : '';
-    if (leafId) parts.push({ leafId, assemblyPartOrder });
+  const spec: AssemblySpecIdsInput = {
+    bodyCategoryId: src.bodyCategoryId,
+    insertCategoryId: src.insertCategoryId,
+    stemCategoryId: src.stemCategoryId,
+    handleCategoryId: src.handleCategoryId,
+    handleColorCategoryId: src.handleColorCategoryId,
   };
-  push(src.bodyCategoryId, 0);
-  push(src.insertCategoryId, 1);
-  push(src.stemCategoryId, 2);
-  const colorId = typeof src.handleColorCategoryId === 'string' ? src.handleColorCategoryId.trim() : '';
-  const handleId = typeof src.handleCategoryId === 'string' ? src.handleCategoryId.trim() : '';
-  if (colorId) {
-    push(colorId, 3);
-  } else if (handleId) {
-    push(handleId, 3);
-  }
-  return parts;
+  return assemblySpecReceiptParts(spec);
 }
 
 export function assemblySchedulePartLeafIds(src: AssemblyScheduleOutboundSource): string[] {
@@ -103,6 +101,21 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
   const receivedOnValue = receivedOn ? `${receivedOn}T00:00` : `${new Date().toISOString().slice(0, 10)}T00:00`;
   const memo = `조립 일정 출고 (${src.valveModel.trim() || '—'})`;
   const qty = Math.max(0, Math.floor(src.quantity));
+  const primaryRow = categories.find((c) => c.id === src.primaryCategoryId);
+  const primaryLabel = primaryRow?.label?.trim() || src.valveModel.trim() || '—';
+  const scheduleDisplayColumns = categoryAssemblyFormDisplayColumns(
+    {
+      primaryCategoryId: src.primaryCategoryId,
+      bodyCategoryId: src.bodyCategoryId ?? '',
+      insertCategoryId: src.insertCategoryId ?? '',
+      stemCategoryId: src.stemCategoryId ?? '',
+      handleCategoryId: src.handleCategoryId ?? '',
+      handleColorCategoryId: src.handleColorCategoryId ?? '',
+      label: primaryLabel,
+    },
+    categories,
+    primaryLabel
+  );
 
   let written = 0;
   for (const { leafId, assemblyPartOrder } of parts) {
@@ -132,6 +145,7 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
       memo,
       assemblyScheduleId: src.scheduleId,
       assemblyPartOrder,
+      displayAssembly: assemblySchedulePartDisplayColumns(scheduleDisplayColumns, assemblyPartOrder),
       createdAt: FieldValue.serverTimestamp(),
       createdBy: src.createdBy,
     });
@@ -151,4 +165,37 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
   }
 
   return written;
+}
+
+const ASSEMBLY_STOCK_PART_LABELS = ['바디', '인써트', '스템', '핸들'] as const;
+
+/** 조립 출고 전 — 해당 재고 경로에 입고 이력이 있어야 함 (다른 사양으로 차감되는 것 방지) */
+export async function validateAssemblyScheduleStockPathsHaveInbound(
+  db: Firestore,
+  parts: { leafId: string; assemblyPartOrder: number }[],
+  categories: ValveMaterialCategory[]
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  for (const { leafId, assemblyPartOrder } of parts) {
+    const path = categoryReceiptPathFromLeaf(categories, leafId);
+    if (!path) {
+      return { ok: false, message: '선택한 구성의 재고 경로를 확인하지 못했습니다.' };
+    }
+    const meta = stockMetaFromPath(path);
+    const stockReceipt = receiptForStockFromSubmit(VALVE_MATERIAL_MOVEMENT_OUT, meta, 0);
+    const pathKey = buildPathKeyFromReceipt(stockReceipt);
+    const balanceDocId = valveMaterialStockBalanceDocId(pathKey);
+    const snap = await db.collection(VALVE_MATERIAL_STOCK_BALANCES_COLLECTION).doc(balanceDocId).get();
+    const inboundRaw = snap.data()?.inboundTotal;
+    const inbound =
+      typeof inboundRaw === 'number' && Number.isFinite(inboundRaw) ? Math.floor(inboundRaw) : 0;
+    if (inbound <= 0) {
+      const partLabel = ASSEMBLY_STOCK_PART_LABELS[assemblyPartOrder] ?? '구성';
+      const spec = [path.tertiaryCategory, path.quaternaryCategory].filter(Boolean).join(' ') || '—';
+      return {
+        ok: false,
+        message: `${partLabel}(${spec})은(는) 입고 재고가 없습니다. 조립 사양을 자재 입고와 동일하게 선택해 주세요.`,
+      };
+    }
+  }
+  return { ok: true };
 }

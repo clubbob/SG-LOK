@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   collection,
+  deleteField,
   doc,
   increment,
   onSnapshot,
@@ -44,6 +45,9 @@ import {
   categoryAssemblyReceiptLeafIds,
   categoryReceiptPathFromLeaf,
   handleReceiptRequiresColorPair,
+  handleColorBelongsToHandleCategory,
+  receiptDocAssemblyPartSlot,
+  type AssemblyReceiptPartSlot,
   validateCategoryAssemblyMultiReceiptSubmit,
   validateCategoryAssemblyReceiptForm,
   EMPTY_CATEGORY_ASSEMBLY_FORM,
@@ -55,6 +59,11 @@ import {
   findSecondaryCategory,
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
+import {
+  VALVE_ADMIN_FORM_ACTIONS_COL,
+  VALVE_ADMIN_FORM_FOOTER_GRID,
+  VALVE_ADMIN_FORM_MEMO_COL,
+} from '@/lib/valve/valveAdminFormLayout';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import {
   buildPathKeyFromReceipt,
@@ -68,7 +77,9 @@ import {
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import {
+  enrichAssemblyScheduleOutboundSourceRows,
   groupValveMaterialReceiptListRows,
+  linkOrphanAssemblyScheduleOutboundRows,
   sortValveMaterialReceiptSourceRowsForDisplay,
   parseValveMaterialReceiptSourceRow,
   parseReceiptOptionalStockCount,
@@ -77,8 +88,13 @@ import {
   type ValveMaterialReceiptSourceRow,
 } from '@/lib/valve/valveMaterialReceiptList';
 import {
+  subscribeValveAssemblySchedulesForMaterialDisplay,
+} from '@/lib/valve/valveAssemblyScheduleClient';
+import type { ValveAssemblySchedule } from '@/lib/valve/valveAssemblySchedule';
+import {
+  applyStockBalancesForReceiptDocChange,
   balancePathFromReceiptDoc,
-  buildReceiptStockWritePayload,
+  receiptDocFieldsFromCategoryPath,
   deltasForAdjust,
   deltasForInOutQty,
   stockDeltasFromReceiptDoc,
@@ -146,6 +162,7 @@ export default function AdminValveMaterialsPage() {
   const [form, setForm] = useState<MaterialReceiptForm>(createEmptyMaterialReceiptForm);
   const [primaryCategories, setPrimaryCategories] = useState<ValveMaterialCategory[]>([]);
   const [allCategories, setAllCategories] = useState<ValveMaterialCategory[]>([]);
+  const [assemblySchedules, setAssemblySchedules] = useState<ValveAssemblySchedule[]>([]);
   const [rows, setRows] = useState<ReceiptRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [categoriesReady, setCategoriesReady] = useState(false);
@@ -172,6 +189,12 @@ export default function AdminValveMaterialsPage() {
     balanceAfter: '',
     memo: '',
   });
+  const [editPartSlot, setEditPartSlot] = useState<AssemblyReceiptPartSlot | null>(null);
+  const [editPrimaryCategoryId, setEditPrimaryCategoryId] = useState('');
+  const [editLeafCategoryId, setEditLeafCategoryId] = useState('');
+  const [editHandleCategoryId, setEditHandleCategoryId] = useState('');
+  const [editHandleColorCategoryId, setEditHandleColorCategoryId] = useState('');
+  const [editReceiptLoading, setEditReceiptLoading] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
   const [deletingRowId, setDeletingRowId] = useState<string | null>(null);
@@ -230,9 +253,51 @@ export default function AdminValveMaterialsPage() {
     return sortedChildren(allCategories, form.handleCategoryId);
   }, [allCategories, form.handleCategoryId]);
 
+  const editPrimaryLabel = useMemo(
+    () => categoryLabel(primaryCategories, editPrimaryCategoryId),
+    [editPrimaryCategoryId, primaryCategories]
+  );
+  const editAssemblySecLabels = useMemo(
+    () => assemblySecondaryLabels(editPrimaryLabel),
+    [editPrimaryLabel]
+  );
+  const editBodyOptions = useMemo(() => {
+    if (!editPrimaryCategoryId) return [];
+    const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.body);
+    return sec ? sortedChildren(allCategories, sec.id) : [];
+  }, [allCategories, editAssemblySecLabels.body, editPrimaryCategoryId]);
+  const editInsertOptions = useMemo(() => {
+    if (!editPrimaryCategoryId) return [];
+    const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.insert);
+    return sec ? sortedChildren(allCategories, sec.id) : [];
+  }, [allCategories, editAssemblySecLabels.insert, editPrimaryCategoryId]);
+  const editStemOptions = useMemo(() => {
+    if (!editPrimaryCategoryId) return [];
+    const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.stem);
+    return sec ? sortedChildren(allCategories, sec.id) : [];
+  }, [allCategories, editAssemblySecLabels.stem, editPrimaryCategoryId]);
+  const editHandleOptions = useMemo(() => {
+    if (!editPrimaryCategoryId) return [];
+    const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.handle);
+    return sec ? sortedChildren(allCategories, sec.id) : [];
+  }, [allCategories, editAssemblySecLabels.handle, editPrimaryCategoryId]);
+  const editHandleColorOptions = useMemo(() => {
+    if (!editHandleCategoryId) return [];
+    return sortedChildren(allCategories, editHandleCategoryId);
+  }, [allCategories, editHandleCategoryId]);
+  const editRequiresHandleColor = useMemo(() => {
+    const handle = allCategories.find((c) => c.id === editHandleCategoryId);
+    if (!handle) return false;
+    return handleReceiptRequiresColorPair(
+      { ...EMPTY_CATEGORY_ASSEMBLY_FORM, handleCategoryId: editHandleCategoryId },
+      allCategories
+    );
+  }, [allCategories, editHandleCategoryId]);
+
   useEffect(() => {
     let unsubPrimary = () => {};
     let unsubAll = () => {};
+    let unsubSchedules = () => {};
     let cancelled = false;
 
     const run = async () => {
@@ -253,6 +318,7 @@ export default function AdminValveMaterialsPage() {
         () => setCategoriesReady(true)
       );
       unsubAll = subscribeAllValveMaterialCategories(setAllCategories);
+      unsubSchedules = subscribeValveAssemblySchedulesForMaterialDisplay(setAssemblySchedules);
     };
 
     void run();
@@ -260,6 +326,7 @@ export default function AdminValveMaterialsPage() {
       cancelled = true;
       unsubPrimary();
       unsubAll();
+      unsubSchedules();
     };
   }, []);
 
@@ -328,6 +395,19 @@ export default function AdminValveMaterialsPage() {
     () => outRows.filter((r) => receiptOnInDateRange(r.receivedOn, outHistoryFrom, outHistoryTo)),
     [outRows, outHistoryFrom, outHistoryTo]
   );
+  const assemblyOutboundBatchSize = useMemo(() => {
+    const sizes = new Map<string, number>();
+    for (const row of linkOrphanAssemblyScheduleOutboundRows(outRows)) {
+      const asmId = row.assemblyScheduleId.trim();
+      if (!asmId) continue;
+      sizes.set(asmId, (sizes.get(asmId) ?? 0) + 1);
+    }
+    return sizes;
+  }, [outRows]);
+  const assemblyScheduleById = useMemo(
+    () => new Map(assemblySchedules.map((s) => [s.id, s])),
+    [assemblySchedules]
+  );
   const filteredAdjustRows = useMemo(
     () => adjustRows.filter((r) => receiptOnInDateRange(r.receivedOn, adjustHistoryFrom, adjustHistoryTo)),
     [adjustRows, adjustHistoryFrom, adjustHistoryTo]
@@ -346,10 +426,15 @@ export default function AdminValveMaterialsPage() {
     () => groupValveMaterialReceiptListRows(sortValveMaterialReceiptSourceRowsForDisplay(filteredInRows)),
     [filteredInRows]
   );
-  const groupedOutRows = useMemo(
-    () => groupValveMaterialReceiptListRows(sortValveMaterialReceiptSourceRowsForDisplay(filteredOutRows)),
-    [filteredOutRows]
-  );
+  const groupedOutRows = useMemo(() => {
+    const sorted = sortValveMaterialReceiptSourceRowsForDisplay(filteredOutRows);
+    const perPartRows = enrichAssemblyScheduleOutboundSourceRows(
+      sorted,
+      assemblyScheduleById,
+      allCategories
+    );
+    return groupValveMaterialReceiptListRows(perPartRows);
+  }, [filteredOutRows, assemblyScheduleById, allCategories]);
   const groupedAdjustRows = useMemo(
     () => groupValveMaterialReceiptListRows(sortValveMaterialReceiptSourceRowsForDisplay(filteredAdjustRows)),
     [filteredAdjustRows]
@@ -664,12 +749,57 @@ export default function AdminValveMaterialsPage() {
       balanceAfter: row.balanceAfter != null ? String(row.balanceAfter) : '',
       memo: row.memo,
     });
+    setEditPartSlot(null);
+    setEditPrimaryCategoryId('');
+    setEditLeafCategoryId('');
+    setEditHandleCategoryId('');
+    setEditHandleColorCategoryId('');
+    setEditReceiptLoading(true);
+    void (async () => {
+      try {
+        await ensureFirebaseAuthForAdmin();
+        const snap = await getDoc(doc(db, VALVE_MATERIAL_RECEIPTS_COLLECTION, row.sourceIds[0]));
+        if (!snap.exists()) {
+          setEditError('전표를 찾지 못했습니다.');
+          setEditRow(null);
+          return;
+        }
+        const data = snap.data() as Record<string, unknown>;
+        if (String(data.assemblyScheduleId ?? '').trim()) {
+          setReceiptActionError('조립 일정 출고 내역은 수정할 수 없습니다. 출고 내역에서 삭제해 주세요.');
+          setEditRow(null);
+          return;
+        }
+        const slot = receiptDocAssemblyPartSlot(
+          String(data.primaryCategory ?? ''),
+          String(data.secondaryCategory ?? '')
+        );
+        setEditPartSlot(slot);
+        setEditPrimaryCategoryId(String(data.primaryCategoryId ?? '').trim());
+        const tertiaryId = String(data.tertiaryCategoryId ?? '').trim();
+        const quaternaryId = String(data.quaternaryCategoryId ?? '').trim();
+        setEditHandleCategoryId(tertiaryId);
+        setEditHandleColorCategoryId(quaternaryId);
+        setEditLeafCategoryId(slot === 'handle' && quaternaryId ? quaternaryId : tertiaryId);
+      } catch (e) {
+        console.error('입출고 전표 조회 오류:', e);
+        setEditError('전표를 불러오지 못했습니다.');
+        setEditRow(null);
+      } finally {
+        setEditReceiptLoading(false);
+      }
+    })();
   };
 
   const closeReceiptEdit = () => {
     if (editSaving) return;
     setEditRow(null);
     setEditError('');
+    setEditPartSlot(null);
+    setEditPrimaryCategoryId('');
+    setEditLeafCategoryId('');
+    setEditHandleCategoryId('');
+    setEditHandleColorCategoryId('');
   };
 
   const handleSaveReceiptEdit = async (e: FormEvent) => {
@@ -746,35 +876,101 @@ export default function AdminValveMaterialsPage() {
             : deltasForInOutQty(VALVE_MATERIAL_MOVEMENT_OUT, qty);
       }
 
-      const oldDeltas = stockDeltasFromReceiptDoc(data);
-      const diff = {
-        inbound: newDeltas.inbound - oldDeltas.inbound,
-        outbound: newDeltas.outbound - oldDeltas.outbound,
-        balance: newDeltas.balance - oldDeltas.balance,
-      };
-      const { balanceDocId } = balancePathFromReceiptDoc(data);
-      const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
-
       const batch = writeBatch(db);
-      batch.update(receiptRef, {
+      let receiptPatch: Record<string, unknown> = {
         receivedOn,
         quantity: newQuantity,
         memo,
         ...(adjustPatch ?? {}),
-      });
-      batch.set(
-        balanceRef,
-        {
-          ...buildReceiptStockWritePayload(data),
-          inboundTotal: increment(diff.inbound),
-          outboundTotal: increment(diff.outbound),
-          balance: increment(diff.balance),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      };
+
+      if (movementType !== VALVE_MATERIAL_MOVEMENT_ADJUST && editPartSlot) {
+        let leafId = editLeafCategoryId.trim();
+        if (editPartSlot === 'handle') {
+          if (!editHandleCategoryId.trim()) {
+            setEditError(`${VALVE_ASSEMBLY_FORM_LABELS.handle} 사양을 선택해 주세요.`);
+            setEditSaving(false);
+            return;
+          }
+          const handleSpec = {
+            ...EMPTY_CATEGORY_ASSEMBLY_FORM,
+            primaryCategoryId: editPrimaryCategoryId,
+            handleCategoryId: editHandleCategoryId,
+            handleColorCategoryId: editHandleColorCategoryId,
+          };
+          if (handleReceiptRequiresColorPair(handleSpec, allCategories) && !editHandleColorCategoryId.trim()) {
+            setEditError(
+              `Lever·Plastic ${VALVE_ASSEMBLY_FORM_LABELS.handle}은 ${VALVE_ASSEMBLY_FORM_LABELS.color}을 함께 선택해 주세요.`
+            );
+            setEditSaving(false);
+            return;
+          }
+          if (
+            editHandleColorCategoryId.trim() &&
+            !handleColorBelongsToHandleCategory(
+              editHandleCategoryId,
+              editHandleColorCategoryId,
+              allCategories
+            )
+          ) {
+            setEditError('선택한 색상이 핸들과 맞지 않습니다.');
+            setEditSaving(false);
+            return;
+          }
+          leafId = editHandleColorCategoryId.trim() || editHandleCategoryId.trim();
+        } else if (!leafId) {
+          setEditError('사양을 선택해 주세요.');
+          setEditSaving(false);
+          return;
+        }
+
+        const path = categoryReceiptPathFromLeaf(allCategories, leafId);
+        if (!path) {
+          setEditError('선택한 사양 경로를 확인하지 못했습니다.');
+          setEditSaving(false);
+          return;
+        }
+        const pathFields = receiptDocFieldsFromCategoryPath(path);
+        receiptPatch = {
+          ...receiptPatch,
+          ...pathFields,
+          displayAssembly: deleteField(),
+        };
+        const newData = {
+          ...data,
+          ...receiptPatch,
+          displayAssembly: undefined,
+          movementType: data.movementType,
+        };
+        await applyStockBalancesForReceiptDocChange(db, batch, data, newData);
+      } else if (movementType === VALVE_MATERIAL_MOVEMENT_ADJUST) {
+        const oldDeltas = stockDeltasFromReceiptDoc(data);
+        const diff = {
+          inbound: newDeltas.inbound - oldDeltas.inbound,
+          outbound: newDeltas.outbound - oldDeltas.outbound,
+          balance: newDeltas.balance - oldDeltas.balance,
+        };
+        const { balanceDocId } = balancePathFromReceiptDoc(data);
+        const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
+        batch.set(
+          balanceRef,
+          {
+            inboundTotal: increment(diff.inbound),
+            outboundTotal: increment(diff.outbound),
+            balance: increment(diff.balance),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        const oldDeltas = stockDeltasFromReceiptDoc(data);
+        const newData = { ...data, ...receiptPatch };
+        await applyStockBalancesForReceiptDocChange(db, batch, data, newData);
+      }
+
+      batch.update(receiptRef, receiptPatch);
       await batch.commit();
-      setEditRow(null);
+      closeReceiptEdit();
       setSuccess('내역을 수정했습니다.');
     } catch (err) {
       console.error('자재 내역 수정 오류:', err);
@@ -787,20 +983,30 @@ export default function AdminValveMaterialsPage() {
   };
 
   const handleDeleteReceiptRow = async (row: ValveMaterialReceiptDisplayRow) => {
-    if (
-      !window.confirm(
-        row.sourceIds.length > 1
-          ? '묶음 내역 전체가 삭제되며 재고가 원복됩니다. 계속하시겠습니까?'
-          : '이 내역을 삭제하면 재고가 원복됩니다. 계속하시겠습니까?'
-      )
-    ) {
+    const asmId = row.assemblyScheduleId.trim();
+    const asmBatchCount = asmId ? assemblyOutboundBatchSize.get(asmId) ?? 0 : 0;
+    const deleteIds =
+      asmId && asmBatchCount > 1
+        ? [
+            ...new Set(
+              outRows.filter((r) => r.assemblyScheduleId.trim() === asmId).map((r) => r.id)
+            ),
+          ]
+        : row.sourceIds;
+    const confirmMessage =
+      row.sourceIds.length > 1
+        ? '묶음 내역 전체가 삭제되며 재고가 원복됩니다. 계속하시겠습니까?'
+        : asmId && asmBatchCount > 1
+          ? `같은 조립 일정 출고 ${asmBatchCount}건(바디·인써트·스템·핸들 등)이 모두 삭제되고 재고가 원복됩니다. 계속하시겠습니까?`
+          : '이 내역을 삭제하면 재고가 원복됩니다. 계속하시겠습니까?';
+    if (!window.confirm(confirmMessage)) {
       return;
     }
     setReceiptActionError('');
     setDeletingRowId(row.id);
     try {
       await ensureFirebaseAuthForAdmin();
-      await commitValveMaterialReceiptDeletes(db, row.sourceIds);
+      await commitValveMaterialReceiptDeletes(db, deleteIds);
       setSuccess('내역을 삭제했습니다. 재고 현황에도 반영됩니다.');
     } catch (err) {
       console.error('자재 내역 삭제 오류:', err);
@@ -1050,27 +1256,23 @@ export default function AdminValveMaterialsPage() {
               )}
             </div>
 
-            <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-end">
-              <div className="w-full sm:w-[13.5rem] shrink-0">
-                <DateTimeInput
-                  label={isInboundTab ? '입고일시' : '출고일시'}
-                  value={form.receivedOn}
-                  onChange={(e) => setForm((prev) => ({ ...prev, receivedOn: e.target.value }))}
-                  required
-                />
-              </div>
-              <div className="w-full sm:w-[7.25rem] shrink-0">
-                <Input
-                  label={isInboundTab ? '입고 수량' : '출고 수량'}
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={form.quantity}
-                  onChange={(e) => setForm((prev) => ({ ...prev, quantity: e.target.value }))}
-                  required
-                />
-              </div>
-              <div className="min-w-0 flex-1">
+            <div className={VALVE_ADMIN_FORM_FOOTER_GRID}>
+              <DateTimeInput
+                label={isInboundTab ? '입고일시' : '출고일시'}
+                value={form.receivedOn}
+                onChange={(e) => setForm((prev) => ({ ...prev, receivedOn: e.target.value }))}
+                required
+              />
+              <Input
+                label={isInboundTab ? '입고 수량' : '출고 수량'}
+                type="number"
+                min={1}
+                step={1}
+                value={form.quantity}
+                onChange={(e) => setForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                required
+              />
+              <div className={VALVE_ADMIN_FORM_MEMO_COL}>
                 <Input
                   label="비고"
                   value={form.memo}
@@ -1078,25 +1280,24 @@ export default function AdminValveMaterialsPage() {
                   placeholder="선택 입력"
                 />
               </div>
+              <div className={VALVE_ADMIN_FORM_ACTIONS_COL}>
+                <Button type="submit" disabled={saving || primaryCategories.length === 0}>
+                  {saving ? '등록 중…' : isInboundTab ? '입고 등록' : '출고 등록'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={saving}
+                  onClick={() => {
+                    setForm(createEmptyMaterialReceiptForm());
+                    setError('');
+                    setSuccess('');
+                  }}
+                >
+                  초기화
+                </Button>
+              </div>
             </div>
-
-          <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <Button type="submit" disabled={saving || primaryCategories.length === 0}>
-              {saving ? '등록 중…' : isInboundTab ? '입고 등록' : '출고 등록'}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={saving}
-              onClick={() => {
-                setForm(createEmptyMaterialReceiptForm());
-                setError('');
-                setSuccess('');
-              }}
-            >
-              초기화
-            </Button>
-          </div>
         </form>
         </div>
         <ValveCenteredFeedbackStack error={error} success={success} className="mt-4" />
@@ -1428,11 +1629,142 @@ export default function AdminValveMaterialsPage() {
           aria-modal="true"
           aria-labelledby="receipt-edit-title"
         >
-          <div className="w-full max-w-md rounded-lg border border-gray-200 bg-white p-5 shadow-xl">
+          <div className="w-full max-w-lg rounded-lg border border-gray-200 bg-white p-5 shadow-xl">
             <h2 id="receipt-edit-title" className="text-lg font-semibold text-gray-900 mb-4">
               {isAdjustHistory ? '조정 내역 수정' : isInboundHistory ? '입고 내역 수정' : '출고 내역 수정'}
             </h2>
             <form onSubmit={(e) => void handleSaveReceiptEdit(e)} className="space-y-4">
+              {editRow.movementType !== VALVE_MATERIAL_MOVEMENT_ADJUST && (
+                <div className="space-y-3 rounded-md border border-gray-200 bg-gray-50 px-3 py-3 text-sm">
+                  <div>
+                    <span className="text-xs text-gray-500">{VALVE_ASSEMBLY_LIST_HEADERS.valveType}</span>
+                    <p className="font-medium text-gray-900">
+                      {editPrimaryLabel || editRow.assembly.valveType || '—'}
+                    </p>
+                  </div>
+                  {editReceiptLoading ? (
+                    <p className="text-xs text-gray-500">품목 정보 불러오는 중…</p>
+                  ) : (
+                    <>
+                      {editPartSlot === 'body' && (
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-gray-700">
+                            {VALVE_ASSEMBLY_FORM_LABELS.body}
+                          </span>
+                          <select
+                            value={editLeafCategoryId}
+                            onChange={(e) => setEditLeafCategoryId(e.target.value)}
+                            className={valveMaterialSelectClassName}
+                          >
+                            <option value="">선택</option>
+                            {editBodyOptions.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {editPartSlot === 'insert' && (
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-gray-700">
+                            {VALVE_ASSEMBLY_FORM_LABELS.insert}
+                          </span>
+                          <select
+                            value={editLeafCategoryId}
+                            onChange={(e) => setEditLeafCategoryId(e.target.value)}
+                            className={valveMaterialSelectClassName}
+                          >
+                            <option value="">선택</option>
+                            {editInsertOptions.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {editPartSlot === 'stem' && (
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-gray-700">
+                            {VALVE_ASSEMBLY_FORM_LABELS.stem}
+                          </span>
+                          <select
+                            value={editLeafCategoryId}
+                            onChange={(e) => setEditLeafCategoryId(e.target.value)}
+                            className={valveMaterialSelectClassName}
+                          >
+                            <option value="">선택</option>
+                            {editStemOptions.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {editPartSlot === 'handle' && (
+                        <>
+                          <label className="block">
+                            <span className="mb-1 block text-xs font-medium text-gray-700">
+                              {VALVE_ASSEMBLY_FORM_LABELS.handle}
+                            </span>
+                            <select
+                              value={editHandleCategoryId}
+                              onChange={(e) => {
+                                const id = e.target.value;
+                                setEditHandleCategoryId(id);
+                                setEditHandleColorCategoryId('');
+                                setEditLeafCategoryId(id);
+                              }}
+                              className={valveMaterialSelectClassName}
+                            >
+                              <option value="">선택</option>
+                              {editHandleOptions.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {(editRequiresHandleColor || editHandleColorCategoryId) && (
+                            <label className="block">
+                              <span className="mb-1 block text-xs font-medium text-gray-700">
+                                {VALVE_ASSEMBLY_FORM_LABELS.color}
+                                {editRequiresHandleColor && <span className="text-red-600"> *</span>}
+                              </span>
+                              <select
+                                value={editHandleColorCategoryId}
+                                onChange={(e) => {
+                                  const id = e.target.value;
+                                  setEditHandleColorCategoryId(id);
+                                  setEditLeafCategoryId(id || editHandleCategoryId);
+                                }}
+                                className={valveMaterialSelectClassName}
+                                disabled={!editHandleCategoryId}
+                              >
+                                <option value="">
+                                  {!editHandleCategoryId
+                                    ? `${VALVE_ASSEMBLY_FORM_LABELS.handle}을 먼저 선택`
+                                    : '선택'}
+                                </option>
+                                {editHandleColorOptions.map((cat) => (
+                                  <option key={cat.id} value={cat.id}>
+                                    {cat.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        </>
+                      )}
+                      {!editPartSlot && (
+                        <p className="text-xs text-amber-800">품목 구분을 확인하지 못했습니다.</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
               <DateTimeInput
                 label={
                   isAdjustHistory ? '조정일시' : isInboundHistory ? '입고일시' : '출고일시'
@@ -1480,7 +1812,7 @@ export default function AdminValveMaterialsPage() {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={editSaving || editRow.sourceIds.length > 1}
+                  disabled={editSaving || editReceiptLoading || editRow.sourceIds.length > 1}
                 >
                   {editSaving ? '저장 중…' : '저장'}
                 </Button>

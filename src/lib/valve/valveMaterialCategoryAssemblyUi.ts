@@ -226,29 +226,60 @@ export function validateCategoryAssemblyReceiptForm(
   return { ok: true };
 }
 
-/**
- * 입·출고 등록 시 재고에 반영할 말단 ID.
- * 사양은 조립처럼 여러 열을 고를 수 있으나, 재고는 최종 구성(색상→핸들→스탬→인써트→바디) 한 품목만.
- */
-export function categoryAssemblyReceiptSubmitLeaf(
+/** 입·출고 등록 — 선택된 각 구성(바디·인써트·…)의 카테고리 ID (재고 말단별 1전표) */
+export function categoryAssemblyReceiptLeafIds(form: AssemblySpecForm): string[] {
+  const ids = [
+    form.bodyCategoryId,
+    form.insertCategoryId,
+    form.stemCategoryId,
+    form.handleCategoryId,
+    form.handleColorCategoryId,
+  ]
+    .map((id) => (typeof id === 'string' ? id.trim() : ''))
+    .filter(Boolean);
+  return [...new Set(ids)];
+}
+
+/** Lever·Plastic 핸들은 색상까지 한 쌍으로 등록 */
+export function handleCategoryLabelRequiresColorTogether(label: string): boolean {
+  const s = label.trim().toLowerCase();
+  return s.includes('lever') || s.includes('plastic');
+}
+
+export function handleReceiptRequiresColorPair(
   form: AssemblySpecForm,
-  handleColorRequired: boolean
-): { ok: true; leafId: string } | { ok: false; message: string } {
-  const leafId = categoryAssemblyFilterLeafId(form);
-  if (!leafId) {
+  categories: ValveMaterialCategory[]
+): boolean {
+  if (!form.handleCategoryId) return false;
+  const handle = categories.find((c) => c.id === form.handleCategoryId);
+  if (!handle) return false;
+  return handleCategoryLabelRequiresColorTogether(handle.label);
+}
+
+/** 선택 구성별 입·출고 등록 검증 */
+export function validateCategoryAssemblyMultiReceiptSubmit(
+  form: AssemblySpecForm,
+  categories: ValveMaterialCategory[]
+): { ok: true } | { ok: false; message: string } {
+  const leafIds = categoryAssemblyReceiptLeafIds(form);
+  if (leafIds.length === 0) {
     return { ok: false, message: '바디·인써트·스탬·핸들 중 입·출고할 품목을 선택하세요.' };
   }
-  const handleReceiptTarget =
-    leafId === form.handleColorCategoryId || leafId === form.handleCategoryId;
-  if (
-    handleReceiptTarget &&
-    form.handleCategoryId &&
-    handleColorRequired &&
-    !form.handleColorCategoryId
-  ) {
-    return { ok: false, message: '핸들만 입·출고할 때는 색상을 선택해 주세요.' };
+  if (handleReceiptRequiresColorPair(form, categories)) {
+    const handleInReceipt = Boolean(
+      form.handleCategoryId && leafIds.includes(form.handleCategoryId)
+    );
+    const colorInReceipt = Boolean(
+      form.handleColorCategoryId && leafIds.includes(form.handleColorCategoryId)
+    );
+    if (handleInReceipt && !colorInReceipt) {
+      return {
+        ok: false,
+        message: 'Lever·Plastic 핸들은 색상을 함께 선택해 등록해 주세요.',
+      };
+    }
   }
-  return { ok: true, leafId };
+  return { ok: true };
 }
 
 /** 내역 목록 표시용 — 폼에 고른 6열 라벨 (재고 경로와 별개) */

@@ -5,6 +5,7 @@ import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
 import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
 import { readResponseJsonSafe } from '@/lib/utils';
 import { Button, DateInput, Input } from '@/components/ui';
+import { ValveCenteredFeedbackStack } from '@/components/valve/ValveCenteredFeedbackBanner';
 import {
   assemblySecondaryLabels,
   findSecondaryCategory,
@@ -16,6 +17,7 @@ import {
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import { valveMaterialSelectClassName, type ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
+import { handleReceiptRequiresColorPair } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
@@ -87,77 +89,6 @@ const ASM_LIST_TD =
   'max-w-0 truncate px-2.5 py-1.5 text-xs text-gray-600 whitespace-nowrap align-middle first:pl-4 last:pr-4';
 const ASM_LIST_TD_FIT =
   'px-2.5 py-1.5 text-xs text-gray-600 whitespace-nowrap align-middle first:pl-4 last:pr-4';
-
-function FeedbackBanner({
-  variant,
-  title,
-  message,
-  onDismiss,
-  compact = false,
-}: {
-  variant: 'error' | 'success';
-  title: string;
-  message: string;
-  onDismiss: () => void;
-  compact?: boolean;
-}) {
-  const isError = variant === 'error';
-  const tone = isError
-    ? 'border-red-200 bg-red-50 text-red-900'
-    : 'border-green-200 bg-green-50 text-green-900';
-
-  if (compact) {
-    return (
-      <div
-        className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs sm:text-sm ${tone}`}
-        role={isError ? 'alert' : 'status'}
-      >
-        <p className="min-w-0 flex-1 leading-snug">
-          {isError ? (
-            <>
-              <span className="font-medium">{title}</span>
-              <span className="text-red-800"> · {message}</span>
-            </>
-          ) : (
-            message
-          )}
-        </p>
-        <button
-          type="button"
-          className="shrink-0 rounded p-0.5 text-gray-500 hover:bg-black/5 hover:text-gray-800"
-          aria-label="알림 닫기"
-          onClick={onDismiss}
-        >
-          <span aria-hidden className="text-base leading-none">
-            ×
-          </span>
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={`flex items-center gap-2 rounded-lg border px-3 py-2 shadow-sm ${tone}`}
-      role={isError ? 'alert' : 'status'}
-    >
-      <p className="min-w-0 flex-1 text-sm leading-snug">
-        <span className="font-medium">{title}</span>
-        <span className={isError ? ' text-red-800' : ' text-green-800'}> · {message}</span>
-      </p>
-      <button
-        type="button"
-        className="shrink-0 rounded p-0.5 text-gray-500 hover:bg-black/5 hover:text-gray-800"
-        aria-label="알림 닫기"
-        onClick={onDismiss}
-      >
-        <span aria-hidden className="text-base leading-none">
-          ×
-        </span>
-      </button>
-    </div>
-  );
-}
 
 function legacySpecLabel(
   items: ValveMaterialCategory[],
@@ -414,8 +345,10 @@ export default function AdminValveAssemblySchedulePage() {
         setError(`${VALVE_ASSEMBLY_FORM_LABELS.handle} 사양을 선택해 주세요.`);
         return false;
       }
-      if (handleColorOptions.length > 0 && !form.handleColorCategoryId) {
-        setError(`${VALVE_ASSEMBLY_FORM_LABELS.color}을 선택해 주세요.`);
+      if (handleReceiptRequiresColorPair(form, allCategories) && !form.handleColorCategoryId) {
+        setError(
+          `Lever·Plastic ${VALVE_ASSEMBLY_FORM_LABELS.handle}은 ${VALVE_ASSEMBLY_FORM_LABELS.color}을 함께 선택해 주세요.`
+        );
         return false;
       }
     }
@@ -487,7 +420,6 @@ export default function AdminValveAssemblySchedulePage() {
           return;
         }
         resetRegistrationForm();
-        setSuccess('조립 일정을 등록했습니다.');
       }
     } catch (err) {
       console.error(err);
@@ -746,7 +678,9 @@ export default function AdminValveAssemblySchedulePage() {
                   <div>
                     <label htmlFor="asm-handle-color" className="mb-1 block text-sm font-medium text-gray-700">
                       {VALVE_ASSEMBLY_FORM_LABELS.color}
-                      {handleColorOptions.length > 0 && <span className="text-red-600">*</span>}
+                      {handleReceiptRequiresColorPair(form, allCategories) && (
+                        <span className="text-red-600">*</span>
+                      )}
                     </label>
                     <select
                       id="asm-handle-color"
@@ -806,24 +740,7 @@ export default function AdminValveAssemblySchedulePage() {
               </div>
             </div>
 
-          {error && (
-            <FeedbackBanner
-              compact
-              variant="error"
-              title="입력 오류"
-              message={error}
-              onDismiss={() => setError('')}
-            />
-          )}
-          {success && !error && (
-            <FeedbackBanner
-              compact
-              variant="success"
-              title="완료"
-              message={success}
-              onDismiss={() => setSuccess('')}
-            />
-          )}
+          <ValveCenteredFeedbackStack error={error} success={success} className="mt-2" />
         </form>
       </div>
 
@@ -1027,21 +944,11 @@ export default function AdminValveAssemblySchedulePage() {
         </div>
       )}
 
-      {(listActionError || listActionSuccess) && (
-        <div
-          className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4"
-          role={listActionError ? 'alert' : 'status'}
-        >
-          <div className="pointer-events-auto w-full max-w-md">
-            <FeedbackBanner
-              variant={listActionError ? 'error' : 'success'}
-              title={listActionError ? '오류' : '완료'}
-              message={listActionError || listActionSuccess}
-              onDismiss={clearListActionFeedback}
-            />
-          </div>
-        </div>
-      )}
+      <ValveCenteredFeedbackStack
+        className="mt-4"
+        error={listActionError}
+        success={listActionSuccess}
+      />
     </div>
   );
 }

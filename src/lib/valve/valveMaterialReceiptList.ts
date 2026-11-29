@@ -76,6 +76,11 @@ export function parseValveMaterialReceiptSourceRow(
     memo: String(data.memo ?? '').trim(),
     createdAtText,
     registrationGroupId: String(data.registrationGroupId ?? '').trim(),
+    assemblyScheduleId: String(data.assemblyScheduleId ?? '').trim(),
+    assemblyPartOrder:
+      typeof data.assemblyPartOrder === 'number' && Number.isFinite(data.assemblyPartOrder)
+        ? Math.trunc(data.assemblyPartOrder)
+        : null,
     displayAssembly: parseDisplayAssembly(data.displayAssembly),
     balanceDelta: parseReceiptBalanceDelta(data),
     balanceBefore: parseReceiptOptionalStockCount(data, 'balanceBefore'),
@@ -99,6 +104,8 @@ export type ValveMaterialReceiptSourceRow = {
   memo: string;
   createdAtText: string;
   registrationGroupId: string;
+  assemblyScheduleId: string;
+  assemblyPartOrder: number | null;
   displayAssembly: CategoryAssemblyColumns | null;
   balanceDelta: number;
   balanceBefore: number | null;
@@ -131,40 +138,40 @@ export type ValveMaterialReceiptDisplayRow = {
   sourceIds: string[];
 };
 
-function implicitRegistrationGroupKey(row: ValveMaterialReceiptSourceRow): string {
-  return [
-    row.movementType,
-    row.receivedOn,
-    String(row.quantity),
-    row.primaryCategory,
-    row.memo,
-    row.createdAtText,
-  ].join('\u241f');
-}
-
-function displayGroupKey(row: ValveMaterialReceiptSourceRow, implicitCounts: Map<string, number>): string {
+function displayGroupKey(row: ValveMaterialReceiptSourceRow): string {
   const explicit = row.registrationGroupId.trim();
   if (explicit) return `id:${explicit}`;
-  const implicit = implicitRegistrationGroupKey(row);
-  if ((implicitCounts.get(implicit) ?? 0) > 1) return `implicit:${implicit}`;
   return `single:${row.id}`;
 }
 
-/** 조립 일정처럼 한 번에 고른 구성은 내역 목록에서 6열 한 줄로 표시 */
+/** 입·출고 내역 — 일시 최신순, 같은 조립 출고 묶음은 바디→인써트→스템→핸들 순 */
+export function sortValveMaterialReceiptSourceRowsForDisplay(
+  rows: ValveMaterialReceiptSourceRow[]
+): ValveMaterialReceiptSourceRow[] {
+  return [...rows].sort((a, b) => {
+    const byReceivedOn = b.receivedOn.localeCompare(a.receivedOn);
+    if (byReceivedOn !== 0) return byReceivedOn;
+    const byCreated = b.createdAtText.localeCompare(a.createdAtText);
+    if (byCreated !== 0) return byCreated;
+    const asmA = a.assemblyScheduleId.trim();
+    const asmB = b.assemblyScheduleId.trim();
+    if (asmA && asmA === asmB) {
+      const oA = a.assemblyPartOrder ?? 99;
+      const oB = b.assemblyPartOrder ?? 99;
+      if (oA !== oB) return oA - oB;
+    }
+    return b.id.localeCompare(a.id);
+  });
+}
+
+/** registrationGroupId 가 있는 전표만 한 줄로 묶음 (한 번에 여러 구성 입·출고) */
 export function groupValveMaterialReceiptListRows(
   rows: ValveMaterialReceiptSourceRow[]
 ): ValveMaterialReceiptDisplayRow[] {
-  const implicitCounts = new Map<string, number>();
-  for (const row of rows) {
-    if (row.registrationGroupId.trim()) continue;
-    const key = implicitRegistrationGroupKey(row);
-    implicitCounts.set(key, (implicitCounts.get(key) ?? 0) + 1);
-  }
-
   const buckets = new Map<string, ValveMaterialReceiptSourceRow[]>();
   const bucketOrder: string[] = [];
   for (const row of rows) {
-    const key = displayGroupKey(row, implicitCounts);
+    const key = displayGroupKey(row);
     if (!buckets.has(key)) {
       buckets.set(key, []);
       bucketOrder.push(key);

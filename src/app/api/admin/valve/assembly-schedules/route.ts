@@ -8,6 +8,10 @@ import {
   type ValveAssemblyScheduleReason,
   type ValveAssemblyScheduleStatus,
 } from '@/lib/valve/valveAssemblySchedule';
+import {
+  appendAssemblyScheduleMaterialOutboundsToBatch,
+  loadAllValveMaterialCategories,
+} from '@/lib/valve/valveAssemblyScheduleMaterialOutbound';
 
 export const dynamic = 'force-dynamic';
 
@@ -119,8 +123,14 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    const db = getAdminDb();
     const sortOrder = await nextSortOrderForPrimary(primaryCategoryId);
-    const docRef = await getAdminDb().collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).add({
+    const scheduleRef = db.collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).doc();
+    const scheduleMemo = typeof body.memo === 'string' ? body.memo.trim() : '';
+
+    const categories = await loadAllValveMaterialCategories(db);
+    const batch = db.batch();
+    batch.set(scheduleRef, {
       primaryCategoryId,
       bodyCategoryId,
       insertCategoryId,
@@ -138,13 +148,33 @@ export async function POST(request: NextRequest) {
       customerOrderRef,
       valveModel,
       status,
-      memo: typeof body.memo === 'string' ? body.memo.trim() : '',
+      memo: scheduleMemo,
       sortOrder,
       active: true,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    return NextResponse.json({ id: docRef.id, message: '조립 일정을 등록했습니다.' });
+    appendAssemblyScheduleMaterialOutboundsToBatch(
+      batch,
+      db,
+      {
+        scheduleId: scheduleRef.id,
+        primaryCategoryId,
+        bodyCategoryId,
+        insertCategoryId,
+        stemCategoryId,
+        handleCategoryId,
+        handleColorCategoryId,
+        quantity,
+        plannedDateStart,
+        valveModel,
+        createdBy: admin.uid,
+      },
+      categories
+    );
+    await batch.commit();
+
+    return NextResponse.json({ id: scheduleRef.id, message: '조립 일정을 등록했습니다.' });
   } catch (e) {
     console.error('조립 일정 등록 오류:', e);
     return NextResponse.json({ message: '조립 일정 등록에 실패했습니다.' }, { status: 500 });

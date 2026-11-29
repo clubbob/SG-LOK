@@ -28,6 +28,7 @@ import {
 import { formatDateTime24, formatKoDateTimeTableLabel, readResponseJsonSafe } from '@/lib/utils';
 import { Button, DateInput, DateTimeInput, Input } from '@/components/ui';
 import { ValveAdjustReasonCell, ValveAdjustReasonDialog } from '@/components/valve/ValveAdjustReasonDialog';
+import { ValveCenteredFeedbackStack } from '@/components/valve/ValveCenteredFeedbackBanner';
 import {
   VALVE_MATERIAL_MOVEMENT_ADJUST,
   VALVE_MATERIAL_MOVEMENT_IN,
@@ -40,8 +41,10 @@ import {
 } from '@/lib/valve/valveMaterialCategory';
 import {
   categoryAssemblyFormDisplayColumns,
-  categoryAssemblyReceiptSubmitLeaf,
+  categoryAssemblyReceiptLeafIds,
   categoryReceiptPathFromLeaf,
+  handleReceiptRequiresColorPair,
+  validateCategoryAssemblyMultiReceiptSubmit,
   validateCategoryAssemblyReceiptForm,
   EMPTY_CATEGORY_ASSEMBLY_FORM,
   type CategoryAssemblyColumns,
@@ -66,6 +69,7 @@ import {
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import {
   groupValveMaterialReceiptListRows,
+  sortValveMaterialReceiptSourceRowsForDisplay,
   parseValveMaterialReceiptSourceRow,
   parseReceiptOptionalStockCount,
   receiptOnInDateRange,
@@ -339,15 +343,15 @@ export default function AdminValveMaterialsPage() {
       ? filteredAdjustRows
       : filteredOutRows;
   const groupedInRows = useMemo(
-    () => groupValveMaterialReceiptListRows(filteredInRows),
+    () => groupValveMaterialReceiptListRows(sortValveMaterialReceiptSourceRowsForDisplay(filteredInRows)),
     [filteredInRows]
   );
   const groupedOutRows = useMemo(
-    () => groupValveMaterialReceiptListRows(filteredOutRows),
+    () => groupValveMaterialReceiptListRows(sortValveMaterialReceiptSourceRowsForDisplay(filteredOutRows)),
     [filteredOutRows]
   );
   const groupedAdjustRows = useMemo(
-    () => groupValveMaterialReceiptListRows(filteredAdjustRows),
+    () => groupValveMaterialReceiptListRows(sortValveMaterialReceiptSourceRowsForDisplay(filteredAdjustRows)),
     [filteredAdjustRows]
   );
   const listRows = isInboundHistory
@@ -503,7 +507,7 @@ export default function AdminValveMaterialsPage() {
       setError(`${VALVE_ASSEMBLY_FORM_LABELS.valveType}을 선택해 주세요.`);
       return;
     }
-    let submitLeafId: string | null = null;
+    let submitLeafIds: string[] = [];
     if (!primarySkipsSecondary) {
       const complete = validateCategoryAssemblyReceiptForm(
         form,
@@ -514,15 +518,12 @@ export default function AdminValveMaterialsPage() {
         setError(complete.message);
         return;
       }
-      const resolved = categoryAssemblyReceiptSubmitLeaf(
-        form,
-        handleColorOptions.length > 0
-      );
+      const resolved = validateCategoryAssemblyMultiReceiptSubmit(form, allCategories);
       if (!resolved.ok) {
         setError(resolved.message);
         return;
       }
-      submitLeafId = resolved.leafId;
+      submitLeafIds = categoryAssemblyReceiptLeafIds(form);
     }
     if (!form.receivedOn.trim()) {
       setError(isInboundTab ? '입고일시를 입력해 주세요.' : '출고일시를 입력해 주세요.');
@@ -535,24 +536,6 @@ export default function AdminValveMaterialsPage() {
           ? '입고 수량은 1 이상의 정수로 입력해 주세요.'
           : '출고 수량은 1 이상의 정수로 입력해 주세요.'
       );
-      return;
-    }
-
-    const path = primarySkipsSecondary
-      ? {
-          primaryCategoryId: form.primaryCategoryId,
-          secondaryCategoryId: '',
-          tertiaryCategoryId: '',
-          quaternaryCategoryId: '',
-          primaryCategory: categoryLabel(primaryCategories, form.primaryCategoryId),
-          secondaryCategory: '',
-          tertiaryCategory: '',
-          quaternaryCategory: '',
-        }
-      : categoryReceiptPathFromLeaf(allCategories, submitLeafId!);
-
-    if (!path) {
-      setError('선택한 품목 경로를 확인하지 못했습니다.');
       return;
     }
 
@@ -574,47 +557,78 @@ export default function AdminValveMaterialsPage() {
       const balanceDelta = inboundDelta - outboundDelta;
       const receivedOn = form.receivedOn.trim();
       const memo = form.memo.trim();
+      const registrationGroupId =
+        submitLeafIds.length > 1
+          ? `reg:${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+          : '';
 
-      const stockMeta = {
-        primaryCategoryId: path.primaryCategoryId,
-        secondaryCategoryId: primarySkipsSecondary ? null : path.secondaryCategoryId || null,
-        tertiaryCategoryId: primarySkipsSecondary ? null : path.tertiaryCategoryId || null,
-        quaternaryCategoryId: primarySkipsSecondary ? null : path.quaternaryCategoryId || null,
-        primaryCategory: path.primaryCategory,
-        secondaryCategory: primarySkipsSecondary ? '' : path.secondaryCategory,
-        tertiaryCategory: primarySkipsSecondary ? '' : path.tertiaryCategory,
-        quaternaryCategory: primarySkipsSecondary ? '' : path.quaternaryCategory,
+      const writeReceiptForPath = (path: NonNullable<ReturnType<typeof categoryReceiptPathFromLeaf>>) => {
+        const stockMeta = {
+          primaryCategoryId: path.primaryCategoryId,
+          secondaryCategoryId: path.secondaryCategoryId || null,
+          tertiaryCategoryId: path.tertiaryCategoryId || null,
+          quaternaryCategoryId: path.quaternaryCategoryId || null,
+          primaryCategory: path.primaryCategory,
+          secondaryCategory: path.secondaryCategory,
+          tertiaryCategory: path.tertiaryCategory,
+          quaternaryCategory: path.quaternaryCategory,
+        };
+
+        const stockReceipt = receiptForStockFromSubmit(registrationTab, stockMeta, qty);
+        const pathKey = buildPathKeyFromReceipt(stockReceipt);
+        const balanceDocId = valveMaterialStockBalanceDocId(pathKey);
+
+        const receiptRef = doc(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
+        const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
+
+        batch.set(receiptRef, {
+          movementType: registrationTab,
+          ...stockMeta,
+          receivedOn,
+          quantity: qty,
+          memo,
+          ...(displayAssembly ? { displayAssembly } : {}),
+          ...(registrationGroupId ? { registrationGroupId } : {}),
+          createdAt: serverTimestamp(),
+          createdBy: auth.currentUser?.uid ?? 'admin',
+        });
+
+        batch.set(
+          balanceRef,
+          {
+            ...valveMaterialStockBalanceMetaFields(stockReceipt, pathKey),
+            inboundTotal: increment(inboundDelta),
+            outboundTotal: increment(outboundDelta),
+            balance: increment(balanceDelta),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
       };
 
-      const stockReceipt = receiptForStockFromSubmit(registrationTab, stockMeta, qty);
-      const pathKey = buildPathKeyFromReceipt(stockReceipt);
-      const balanceDocId = valveMaterialStockBalanceDocId(pathKey);
-
-      const receiptRef = doc(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
-      const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocId);
-
-      batch.set(receiptRef, {
-        movementType: registrationTab,
-        ...stockMeta,
-        receivedOn,
-        quantity: qty,
-        memo,
-        ...(displayAssembly ? { displayAssembly } : {}),
-        createdAt: serverTimestamp(),
-        createdBy: auth.currentUser?.uid ?? 'admin',
-      });
-
-      batch.set(
-        balanceRef,
-        {
-          ...valveMaterialStockBalanceMetaFields(stockReceipt, pathKey),
-          inboundTotal: increment(inboundDelta),
-          outboundTotal: increment(outboundDelta),
-          balance: increment(balanceDelta),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      if (primarySkipsSecondary) {
+        const path = {
+          primaryCategoryId: form.primaryCategoryId,
+          secondaryCategoryId: '',
+          tertiaryCategoryId: '',
+          quaternaryCategoryId: '',
+          primaryCategory: categoryLabel(primaryCategories, form.primaryCategoryId),
+          secondaryCategory: '',
+          tertiaryCategory: '',
+          quaternaryCategory: '',
+        };
+        writeReceiptForPath(path);
+      } else {
+        for (const leafId of submitLeafIds) {
+          const path = categoryReceiptPathFromLeaf(allCategories, leafId);
+          if (!path) {
+            setError('선택한 품목 경로를 확인하지 못했습니다.');
+            setSaving(false);
+            return;
+          }
+          writeReceiptForPath(path);
+        }
+      }
 
       await batch.commit();
       setForm(createEmptyMaterialReceiptForm());
@@ -873,8 +887,7 @@ export default function AdminValveMaterialsPage() {
           </h2>
           <p className="mb-4 text-sm text-gray-600">
             바디·인써트·스탬·핸들 등 필요한 구성만 선택합니다(바디만 입·출고 가능). 제품만으로는 등록할 수
-            없습니다. 내역에는 고른 사양이 표시되고, 재고 반영은{' '}
-            <span className="font-medium">최종 구성(색상→핸들→스탬→인써트→바디)</span> 한 품목만 해당됩니다.
+            없습니다. 선택한 구성마다 재고가 반영됩니다. Lever·Plastic 핸들은 색상을 함께 선택해 주세요.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
@@ -1004,7 +1017,7 @@ export default function AdminValveMaterialsPage() {
                   <div>
                     <label htmlFor="valve-handle-color" className="mb-1 block text-sm font-medium text-gray-700">
                       {VALVE_ASSEMBLY_FORM_LABELS.color}
-                      {form.handleCategoryId && handleColorOptions.length > 0 && (
+                      {handleReceiptRequiresColorPair(form, allCategories) && (
                         <span className="text-red-600"> *</span>
                       )}
                     </label>
@@ -1086,26 +1099,7 @@ export default function AdminValveMaterialsPage() {
           </div>
         </form>
         </div>
-        {(error || success) && (
-          <div className="mt-4 flex flex-col items-center gap-2 px-2">
-            {error && (
-              <p
-                className="w-full max-w-xl rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-center text-sm font-medium text-red-800 shadow-sm"
-                role="alert"
-              >
-                {error}
-              </p>
-            )}
-            {success && (
-              <p
-                className="w-full max-w-xl rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-center text-sm font-medium text-green-800 shadow-sm"
-                role="status"
-              >
-                {success}
-              </p>
-            )}
-          </div>
-        )}
+        <ValveCenteredFeedbackStack error={error} success={success} className="mt-4" />
       </div>
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
@@ -1184,11 +1178,7 @@ export default function AdminValveMaterialsPage() {
               )}
             </p>
           )}
-          {receiptActionError && (
-            <p className="text-sm text-red-600" role="alert">
-              {receiptActionError}
-            </p>
-          )}
+          <ValveCenteredFeedbackStack error={receiptActionError} className="mb-2" />
         </div>
         {loading ? (
           <div className="p-8 text-center text-gray-600">목록을 불러오는 중…</div>

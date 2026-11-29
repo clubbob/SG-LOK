@@ -68,6 +68,7 @@ import {
 import { commitValveMaterialReceiptDeletes } from '@/lib/valve/valveMaterialReceiptStockSync';
 import { toLocalDateTimeInputValue } from '@/lib/dateInput';
 import { ValveMaterialAdjustHistorySection } from '@/components/valve/ValveMaterialAdjustHistorySection';
+import { ValveCenteredFeedbackStack } from '@/components/valve/ValveCenteredFeedbackBanner';
 import { Button, DateTimeInput, Input } from '@/components/ui';
 
 const STOCK_ITEMS_PER_PAGE = 10;
@@ -1018,20 +1019,11 @@ export function ValveMaterialStockPanel({
           </div>
         )}
 
-        {stockFeedback && (
-          <div className="mt-4 flex justify-center px-2">
-            <p
-              className={`w-full max-w-xl rounded-lg border px-4 py-3 text-center text-sm font-medium shadow-sm ${
-                stockFeedback.type === 'success'
-                  ? 'border-green-200 bg-green-50 text-green-800'
-                  : 'border-red-200 bg-red-50 text-red-800'
-              }`}
-              role={stockFeedback.type === 'success' ? 'status' : 'alert'}
-            >
-              {stockFeedback.text}
-            </p>
-          </div>
-        )}
+        <ValveCenteredFeedbackStack
+          className="mt-4"
+          error={stockFeedback?.type === 'error' ? stockFeedback.text : undefined}
+          success={stockFeedback?.type === 'success' ? stockFeedback.text : undefined}
+        />
 
         {!loading && totalPages > 1 && (
           <div className="mt-4 pt-4 border-t border-gray-200 flex flex-col gap-3">

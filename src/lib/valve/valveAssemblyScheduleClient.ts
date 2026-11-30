@@ -34,6 +34,7 @@ function docToSchedule(id: string, data: Record<string, unknown>): ValveAssembly
     id,
     primaryCategoryId: String(data.primaryCategoryId ?? '').trim(),
     bodyCategoryId: optionalId(data.bodyCategoryId),
+    ballCategoryId: optionalId(data.ballCategoryId),
     insertCategoryId: optionalId(data.insertCategoryId),
     stemCategoryId: optionalId(data.stemCategoryId),
     handleCategoryId: optionalId(data.handleCategoryId),
@@ -42,6 +43,10 @@ function docToSchedule(id: string, data: Record<string, unknown>): ValveAssembly
     tertiaryCategoryId: optionalId(data.tertiaryCategoryId),
     quaternaryCategoryId: optionalId(data.quaternaryCategoryId),
     quantity: typeof data.quantity === 'number' && Number.isFinite(data.quantity) ? data.quantity : 0,
+    completedQuantity:
+      typeof data.completedQuantity === 'number' && Number.isFinite(data.completedQuantity)
+        ? Math.max(0, Math.floor(data.completedQuantity))
+        : 0,
     plannedDateStart: String(data.plannedDateStart ?? data.plannedDate ?? '').trim(),
     plannedDateEnd: String(data.plannedDateEnd ?? '').trim(),
     plannedDate: String(data.plannedDate ?? '').trim(),

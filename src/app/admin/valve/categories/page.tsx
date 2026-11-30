@@ -21,8 +21,8 @@ import {
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import {
-  categoryCreateParentId,
   categoryFilterLevelLabel,
+  resolveCategoryCreateParent,
   categoryListAnchorId,
   categoryPathAssemblyColumns,
   categoryRowToAssemblyForm,
@@ -33,14 +33,17 @@ import {
 import { valveMaterialSelectClassName, type ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import {
   assemblySecondaryLabels,
+  assemblyTertiaryOptions,
   findSecondaryCategory,
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
+import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
 import { VALVE_MATERIAL_CATEGORY_ADMIN_HELP } from '@/lib/valve/valveMaterialUi';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 
 const EMPTY_SPEC_FIELDS = {
   bodyCategoryId: '',
+  ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
   handleCategoryId: '',
@@ -218,11 +221,25 @@ export default function AdminValveCategoriesPage() {
 
   const assemblySecLabels = useMemo(() => assemblySecondaryLabels(primaryLabel), [primaryLabel]);
 
+  const activeItems = useMemo(() => items.filter((c) => c.active), [items]);
+
   const bodyOptions = useMemo(() => {
     if (!form.primaryCategoryId || primarySkipsSecondary) return [];
     const sec = findSecondaryCategory(items, form.primaryCategoryId, assemblySecLabels.body);
     return sec ? sortedChildren(items, sec.id) : [];
   }, [assemblySecLabels.body, form.primaryCategoryId, items, primarySkipsSecondary]);
+
+  const ballOptions = useMemo(() => {
+    if (!form.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(items, form.primaryCategoryId, primaryLabel, 'ball');
+  }, [form.primaryCategoryId, items, primaryLabel, primarySkipsSecondary]);
+
+  useEnsureBallAssemblyPartOptions(
+    form.primaryCategoryId,
+    primaryLabel,
+    items,
+    primarySkipsSecondary
+  );
 
   const insertOptions = useMemo(() => {
     if (!form.primaryCategoryId || primarySkipsSecondary) return [];
@@ -247,11 +264,9 @@ export default function AdminValveCategoriesPage() {
     return sortedChildren(items, form.handleCategoryId);
   }, [form.handleCategoryId, items]);
 
-  const activeItems = useMemo(() => items.filter((c) => c.active), [items]);
-
   const sortedList = useMemo(() => {
-    const leaves = activeItems.filter((row) => !hasActiveChildren(activeItems, row.id));
-    return leaves.sort((a, b) => compareForDisplay(items, a, b));
+    const manageable = activeItems.filter((row) => row.level >= 1);
+    return manageable.sort((a, b) => compareForDisplay(items, a, b));
   }, [activeItems, items]);
 
   const listAnchorId = categoryListAnchorId(form);
@@ -315,6 +330,12 @@ export default function AdminValveCategoriesPage() {
     setForm((prev) => ({ ...prev, bodyCategoryId: id, label: '' }));
   };
 
+  const handleBallChange = (id: string) => {
+    setEditingId(null);
+    setActiveBranch('ball');
+    setForm((prev) => ({ ...prev, ballCategoryId: id, label: '' }));
+  };
+
   const handleInsertChange = (id: string) => {
     setEditingId(null);
     setActiveBranch('insert');
@@ -338,13 +359,16 @@ export default function AdminValveCategoriesPage() {
     }));
   };
 
-  const runSeed = async () => {
+  const runSeed = async (merge = false) => {
     setSeeding(true);
     setError('');
     setSuccess('');
     try {
       await ensureFirebaseAuthForAdmin();
-      const res = await fetch('/api/admin/valve/material-categories/seed', {
+      const url = merge
+        ? '/api/admin/valve/material-categories/seed?merge=1'
+        : '/api/admin/valve/material-categories/seed';
+      const res = await fetch(url, {
         method: 'POST',
         headers: await authHeaders(),
       });
@@ -353,7 +377,7 @@ export default function AdminValveCategoriesPage() {
         setError(data?.message || '처리에 실패했습니다.');
         return;
       }
-      setSuccess(data?.message || '기본 카테고리를 등록했습니다.');
+      setSuccess(data?.message || (merge ? '시드 보충을 반영했습니다.' : '기본 카테고리를 등록했습니다.'));
     } catch (e) {
       console.error(e);
       setError('처리에 실패했습니다.');
@@ -395,21 +419,26 @@ export default function AdminValveCategoriesPage() {
         }
         const anySpec =
           form.bodyCategoryId ||
+          form.ballCategoryId ||
           form.insertCategoryId ||
           form.stemCategoryId ||
           form.handleCategoryId ||
           activeBranch;
         if (form.primaryCategoryId && !primarySkipsSecondary && !anySpec) {
-          setError('바디·인써트·스탬·핸들 중 추가할 항목을 선택하세요.');
+          setError('바디·인써트·볼·스탬·핸들 중 추가할 항목을 선택하세요.');
           return;
         }
-        const parentId = categoryCreateParentId(
+        const { parentId, blockReason } = resolveCategoryCreateParent(
           form,
           activeItems,
           primaryLabel,
           primarySkipsSecondary,
           activeBranch
         );
+        if (!parentId) {
+          setError(blockReason || '상위 카테고리를 확인할 수 없습니다.');
+          return;
+        }
         const res = await fetch('/api/admin/valve/material-categories', {
           method: 'POST',
           headers: await authHeaders(),
@@ -534,16 +563,30 @@ export default function AdminValveCategoriesPage() {
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 카테고리 관리</h1>
           <p className="mt-1 text-sm text-gray-600">{VALVE_MATERIAL_CATEGORY_ADMIN_HELP}</p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          disabled={refreshing}
-          onClick={() => void handleRefresh()}
-        >
-          {refreshing ? '새로고침 중…' : '새로고침'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {ready && primaryCategories.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              disabled={seeding}
+              onClick={() => void runSeed(true)}
+            >
+              {seeding ? '반영 중…' : '시드 3·4차 보충'}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
+          >
+            {refreshing ? '새로고침 중…' : '새로고침'}
+          </Button>
+        </div>
       </div>
 
       {ready && primaryCategories.length === 0 && (
@@ -560,10 +603,12 @@ export default function AdminValveCategoriesPage() {
       <div className="mb-8 bg-white rounded-lg shadow-sm border border-gray-200 p-4 sm:p-6">
         <h2 className="text-lg font-semibold text-gray-900 mb-1">{editingId ? '카테고리 수정' : '카테고리 등록'}</h2>
         <p className="text-sm text-gray-600 mb-4">
-          {editingId ? '이름을 수정합니다.' : '상위를 고른 뒤 이름을 입력해 추가합니다.'}
+          {editingId
+            ? '이름을 수정합니다. 경로(제품·구성)는 바꿀 수 없습니다.'
+            : '제품을 고른 뒤 추가할 구성(바디·인써트 등) 콤보를 한 번 클릭하고, 추가할 이름을 입력해 등록합니다. 사양 없음이면「기본 카테고리 DB 등록」을 먼저 실행하세요.'}
         </p>
         <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
             <div>
               <label htmlFor="cat-primary" className="mb-1 block text-sm font-medium text-gray-700">
                 {VALVE_ASSEMBLY_FORM_LABELS.valveType}
@@ -634,6 +679,32 @@ export default function AdminValveCategoriesPage() {
                           : '선택'}
                     </option>
                     {insertOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cat-ball" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.ball}
+                  </label>
+                  <select
+                    id="cat-ball"
+                    value={form.ballCategoryId}
+                    onFocus={() => setActiveBranch('ball')}
+                    onChange={(e) => handleBallChange(e.target.value)}
+                    className={valveMaterialSelectClassName}
+                    disabled={Boolean(editingId) || !form.primaryCategoryId}
+                  >
+                    <option value="">
+                      {!form.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : ballOptions.length === 0
+                          ? `${VALVE_ASSEMBLY_FORM_LABELS.ball} 사양 없음`
+                          : '선택'}
+                    </option>
+                    {ballOptions.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.label}
                       </option>
@@ -781,9 +852,9 @@ export default function AdminValveCategoriesPage() {
                 </>
               ) : (
                 <>
-                  말단 <span className="font-medium tabular-nums">{sortedList.length}</span>건 (하위 있는 상위는
-                  표시 안 함) · 등록 전체{' '}
-                  <span className="font-medium tabular-nums">{activeItems.length}</span>건
+                  표시 <span className="font-medium tabular-nums">{sortedList.length}</span>건 (1차 제품 포함) ·
+                  DB 등록 전체 <span className="font-medium tabular-nums">{activeItems.length}</span>건 · 각 행
+                  「등록명」에서 수정·삭제
                 </>
               )}
               {' · '}⠿ 드래그로 같은 상위·같은 단계끼리 순서 변경
@@ -802,7 +873,7 @@ export default function AdminValveCategoriesPage() {
           <div className="p-8 text-center text-gray-500">
             {listFilterActive
               ? '선택한 경로의 해당 단계 카테고리가 없습니다.'
-              : '말단 카테고리가 없습니다. 상단에서 경로를 선택하면 그 단계 항목이 표시됩니다.'}
+              : '표시할 카테고리가 없습니다. 기본 DB 등록 후 상단에서 경로를 선택하거나 등록해 주세요.'}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -812,6 +883,8 @@ export default function AdminValveCategoriesPage() {
                   <tr>
                     <th className="px-2 py-3 w-10" aria-label="순서" />
                     <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">No.</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">등록명</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">단계</th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                       {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
                     </th>
@@ -820,6 +893,9 @@ export default function AdminValveCategoriesPage() {
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                       {VALVE_ASSEMBLY_LIST_HEADERS.insert}
+                    </th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                      {VALVE_ASSEMBLY_LIST_HEADERS.ball}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                       {VALVE_ASSEMBLY_LIST_HEADERS.stem}
@@ -844,9 +920,19 @@ export default function AdminValveCategoriesPage() {
                             <>
                               <td className="px-2 py-3 text-center align-middle">{dragHandle}</td>
                               <td className="px-4 py-3 text-gray-900 tabular-nums">{index + 1}</td>
+                              <td
+                                className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap"
+                                title={row.label}
+                              >
+                                {row.label}
+                              </td>
+                              <td className="px-4 py-3 text-gray-600 whitespace-nowrap tabular-nums">
+                                {row.level}차
+                              </td>
                               <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
                               <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.body || '—'}</td>
                               <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.insert || '—'}</td>
+                              <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.ball || '—'}</td>
                               <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || '—'}</td>
                               <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.handle || '—'}</td>
                               <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || '—'}</td>

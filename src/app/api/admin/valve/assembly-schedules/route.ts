@@ -12,7 +12,6 @@ import {
   appendAssemblyScheduleMaterialOutboundsToBatch,
   assemblyScheduleOutboundParts,
   loadAllValveMaterialCategories,
-  validateAssemblyScheduleStockPathsHaveInbound,
 } from '@/lib/valve/valveAssemblyScheduleMaterialOutbound';
 import { deleteAssemblyScheduleFully } from '@/lib/valve/valveAssemblyScheduleDelete';
 import { validateAssemblyScheduleMaterialOutbound } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
@@ -113,6 +112,7 @@ export async function POST(request: NextRequest) {
   }
 
   const bodyCategoryId = optionalId(body.bodyCategoryId);
+  const ballCategoryId = optionalId(body.ballCategoryId);
   const insertCategoryId = optionalId(body.insertCategoryId);
   const stemCategoryId = optionalId(body.stemCategoryId);
   const handleCategoryId = optionalId(body.handleCategoryId);
@@ -130,6 +130,7 @@ export async function POST(request: NextRequest) {
       const outboundCheck = validateAssemblyScheduleMaterialOutbound(
         {
           bodyCategoryId,
+          ballCategoryId,
           insertCategoryId,
           stemCategoryId,
           handleCategoryId,
@@ -139,14 +140,6 @@ export async function POST(request: NextRequest) {
       );
       if (!outboundCheck.ok) {
         return NextResponse.json({ message: outboundCheck.message }, { status: 400 });
-      }
-      const stockPaths = await validateAssemblyScheduleStockPathsHaveInbound(
-        db,
-        outboundCheck.parts,
-        categories
-      );
-      if (!stockPaths.ok) {
-        return NextResponse.json({ message: stockPaths.message }, { status: 400 });
       }
     }
 
@@ -158,6 +151,7 @@ export async function POST(request: NextRequest) {
     batch.set(scheduleRef, {
       primaryCategoryId,
       bodyCategoryId,
+      ballCategoryId,
       insertCategoryId,
       stemCategoryId,
       handleCategoryId,
@@ -166,6 +160,7 @@ export async function POST(request: NextRequest) {
       tertiaryCategoryId: null,
       quaternaryCategoryId: null,
       quantity,
+      completedQuantity: 0,
       plannedDateStart,
       plannedDateEnd,
       plannedDate: plannedDateStart,
@@ -188,6 +183,7 @@ export async function POST(request: NextRequest) {
           scheduleId: scheduleRef.id,
           primaryCategoryId,
           bodyCategoryId,
+          ballCategoryId,
           insertCategoryId,
           stemCategoryId,
           handleCategoryId,
@@ -203,6 +199,7 @@ export async function POST(request: NextRequest) {
         scheduleId: scheduleRef.id,
         primaryCategoryId,
         bodyCategoryId,
+        ballCategoryId,
         insertCategoryId,
         stemCategoryId,
         handleCategoryId,
@@ -320,6 +317,7 @@ export async function PATCH(request: NextRequest) {
     updates.quantity = quantity;
   }
   if (body.bodyCategoryId !== undefined) updates.bodyCategoryId = optionalId(body.bodyCategoryId);
+  if (body.ballCategoryId !== undefined) updates.ballCategoryId = optionalId(body.ballCategoryId);
   if (body.insertCategoryId !== undefined) updates.insertCategoryId = optionalId(body.insertCategoryId);
   if (body.stemCategoryId !== undefined) updates.stemCategoryId = optionalId(body.stemCategoryId);
   if (body.handleCategoryId !== undefined) updates.handleCategoryId = optionalId(body.handleCategoryId);
@@ -393,6 +391,10 @@ export async function PATCH(request: NextRequest) {
           updates.bodyCategoryId !== undefined
             ? optionalId(updates.bodyCategoryId)
             : optionalId(existing.bodyCategoryId),
+        ballCategoryId:
+          updates.ballCategoryId !== undefined
+            ? optionalId(updates.ballCategoryId)
+            : optionalId(existing.ballCategoryId),
         insertCategoryId:
           updates.insertCategoryId !== undefined
             ? optionalId(updates.insertCategoryId)

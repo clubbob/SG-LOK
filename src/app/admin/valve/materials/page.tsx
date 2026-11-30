@@ -56,9 +56,11 @@ import {
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import {
   assemblySecondaryLabels,
+  assemblyTertiaryOptions,
   findSecondaryCategory,
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
+import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
 import {
   VALVE_ADMIN_FORM_ACTIONS_COL,
   VALVE_ADMIN_FORM_FOOTER_GRID,
@@ -130,6 +132,7 @@ const REGISTRATION_TABS: { id: RegistrationTab; label: string }[] = [
 
 const EMPTY_SPEC_FIELDS = {
   bodyCategoryId: '',
+  ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
   handleCategoryId: '',
@@ -230,6 +233,18 @@ export default function AdminValveMaterialsPage() {
     return sec ? sortedChildren(allCategories, sec.id) : [];
   }, [allCategories, assemblySecLabels.body, form.primaryCategoryId, primarySkipsSecondary]);
 
+  const ballOptions = useMemo(() => {
+    if (!form.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(allCategories, form.primaryCategoryId, primaryLabel, 'ball');
+  }, [allCategories, form.primaryCategoryId, primaryLabel, primarySkipsSecondary]);
+
+  useEnsureBallAssemblyPartOptions(
+    form.primaryCategoryId,
+    primaryLabel,
+    allCategories,
+    primarySkipsSecondary
+  );
+
   const insertOptions = useMemo(() => {
     if (!form.primaryCategoryId || primarySkipsSecondary) return [];
     const sec = findSecondaryCategory(allCategories, form.primaryCategoryId, assemblySecLabels.insert);
@@ -266,6 +281,10 @@ export default function AdminValveMaterialsPage() {
     const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.body);
     return sec ? sortedChildren(allCategories, sec.id) : [];
   }, [allCategories, editAssemblySecLabels.body, editPrimaryCategoryId]);
+  const editBallOptions = useMemo(() => {
+    if (!editPrimaryCategoryId) return [];
+    return assemblyTertiaryOptions(allCategories, editPrimaryCategoryId, editPrimaryLabel, 'ball');
+  }, [allCategories, editPrimaryCategoryId, editPrimaryLabel]);
   const editInsertOptions = useMemo(() => {
     if (!editPrimaryCategoryId) return [];
     const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.insert);
@@ -557,6 +576,12 @@ export default function AdminValveMaterialsPage() {
 
   const handleBodyChange = (value: string) => {
     setForm((prev) => ({ ...prev, bodyCategoryId: value }));
+    setError('');
+    setSuccess('');
+  };
+
+  const handleBallChange = (value: string) => {
+    setForm((prev) => ({ ...prev, ballCategoryId: value }));
     setError('');
     setSuccess('');
   };
@@ -997,7 +1022,7 @@ export default function AdminValveMaterialsPage() {
       row.sourceIds.length > 1
         ? '묶음 내역 전체가 삭제되며 재고가 원복됩니다. 계속하시겠습니까?'
         : asmId && asmBatchCount > 1
-          ? `같은 조립 일정 출고 ${asmBatchCount}건(바디·인써트·스템·핸들 등)이 모두 삭제되고 재고가 원복됩니다. 계속하시겠습니까?`
+          ? `같은 조립 일정 출고 ${asmBatchCount}건(바디·인써트·볼·스템·핸들 등)이 모두 삭제되고 재고가 원복됩니다. 계속하시겠습니까?`
           : '이 내역을 삭제하면 재고가 원복됩니다. 계속하시겠습니까?';
     if (!window.confirm(confirmMessage)) {
       return;
@@ -1092,11 +1117,11 @@ export default function AdminValveMaterialsPage() {
             {isInboundTab ? '신규 입고' : '신규 출고'}
           </h2>
           <p className="mb-4 text-sm text-gray-600">
-            바디·인써트·스탬·핸들 등 필요한 구성만 선택합니다(바디만 입·출고 가능). 제품만으로는 등록할 수
-            없습니다. 선택한 구성마다 재고가 반영됩니다. Lever·Plastic 핸들은 색상을 함께 선택해 주세요.
+            필요한 구성만 선택해 입·출고합니다(제품만 선택 불가, 선택 항목만 재고 반영). Lever·Plastic 핸들은
+            색상도 선택해 주세요.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
               <div>
                 <label htmlFor="valve-primary" className="mb-1 block text-sm font-medium text-gray-700">
                   {VALVE_ASSEMBLY_FORM_LABELS.valveType} <span className="text-red-600">*</span>
@@ -1164,6 +1189,31 @@ export default function AdminValveMaterialsPage() {
                             : '선택'}
                       </option>
                       {insertOptions.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="valve-ball" className="mb-1 block text-sm font-medium text-gray-700">
+                      {VALVE_ASSEMBLY_FORM_LABELS.ball}
+                    </label>
+                    <select
+                      id="valve-ball"
+                      value={form.ballCategoryId}
+                      onChange={(e) => handleBallChange(e.target.value)}
+                      className={valveMaterialSelectClassName}
+                      disabled={!form.primaryCategoryId}
+                    >
+                      <option value="">
+                        {!form.primaryCategoryId
+                          ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                          : ballOptions.length === 0
+                            ? `${VALVE_ASSEMBLY_FORM_LABELS.ball} 사양 없음`
+                            : '선택'}
+                      </option>
+                      {ballOptions.map((cat) => (
                         <option key={cat.id} value={cat.id}>
                           {cat.label}
                         </option>
@@ -1422,6 +1472,9 @@ export default function AdminValveMaterialsPage() {
                     {VALVE_ASSEMBLY_LIST_HEADERS.insert}
                   </th>
                   <th className={valveReceiptThAssemblyPart()}>
+                    {VALVE_ASSEMBLY_LIST_HEADERS.ball}
+                  </th>
+                  <th className={valveReceiptThAssemblyPart()}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.stem}
                   </th>
                   <th className={valveReceiptThAssemblyPart()}>
@@ -1472,6 +1525,9 @@ export default function AdminValveMaterialsPage() {
                     </td>
                     <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.insert}>
                       {cols.insert || '—'}
+                    </td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.ball}>
+                      {cols.ball || '—'}
                     </td>
                     <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.stem}>
                       {cols.stem || '—'}
@@ -1658,6 +1714,25 @@ export default function AdminValveMaterialsPage() {
                           >
                             <option value="">선택</option>
                             {editBodyOptions.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {editPartSlot === 'ball' && (
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-gray-700">
+                            {VALVE_ASSEMBLY_FORM_LABELS.ball}
+                          </span>
+                          <select
+                            value={editLeafCategoryId}
+                            onChange={(e) => setEditLeafCategoryId(e.target.value)}
+                            className={valveMaterialSelectClassName}
+                          >
+                            <option value="">선택</option>
+                            {editBallOptions.map((cat) => (
                               <option key={cat.id} value={cat.id}>
                                 {cat.label}
                               </option>

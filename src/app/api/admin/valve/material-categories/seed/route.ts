@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyApiAdmin } from '@/lib/auth/verifyApiIdToken';
 import {
   mergeValveMaterialQuaternariesFromSeed,
+  mergeValveMaterialSecondariesFromSeed,
   mergeValveMaterialTertiariesFromSeed,
   seedValveMaterialCategories,
 } from '@/lib/valve/valveMaterialCategorySeed';
@@ -17,14 +18,15 @@ export async function POST(request: NextRequest) {
 
   try {
     if (merge) {
+      const secondary = await mergeValveMaterialSecondariesFromSeed();
       const tertiary = await mergeValveMaterialTertiariesFromSeed();
       const quaternary = await mergeValveMaterialQuaternariesFromSeed();
-      const added = tertiary.added + quaternary.added;
+      const added = secondary.added + tertiary.added + quaternary.added;
       return NextResponse.json({
         message:
           added > 0
-            ? `시드 기준 카테고리 ${added}건을 추가했습니다.(3차 ${tertiary.added}, 4차 ${quaternary.added})`
-            : '추가할 3차·4차 카테고리가 없습니다.',
+            ? `시드 기준 카테고리 ${added}건을 추가했습니다.(2차 ${secondary.added}, 3차 ${tertiary.added}, 4차 ${quaternary.added})`
+            : '추가할 2·3·4차 카테고리가 없습니다.',
         added,
       });
     }

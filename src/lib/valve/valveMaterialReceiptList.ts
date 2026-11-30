@@ -1,7 +1,10 @@
 import {
+  assemblySchedulePartDisplayBySlot,
   assemblySchedulePartDisplayColumns,
+  assemblySpecUsesBallPart,
   categoryAssemblyFormDisplayColumns,
   mergeCategoryAssemblyColumns,
+  receiptDocAssemblyPartSlot,
   receiptLabelsToAssemblyColumns,
   type CategoryAssemblyColumns,
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
@@ -42,6 +45,7 @@ function parseDisplayAssembly(raw: unknown): CategoryAssemblyColumns | null {
   const cols: CategoryAssemblyColumns = {
     valveType: String(o.valveType ?? '').trim(),
     body: String(o.body ?? '').trim(),
+    ball: String(o.ball ?? '').trim(),
     insert: String(o.insert ?? '').trim(),
     stem: String(o.stem ?? '').trim(),
     handle: String(o.handle ?? '').trim(),
@@ -50,6 +54,7 @@ function parseDisplayAssembly(raw: unknown): CategoryAssemblyColumns | null {
   if (
     !cols.valveType &&
     !cols.body &&
+    !cols.ball &&
     !cols.insert &&
     !cols.stem &&
     !cols.handle &&
@@ -195,15 +200,16 @@ function displayGroupKey(row: ValveMaterialReceiptSourceRow): string {
   return `single:${row.id}`;
 }
 
-/** 전표 경로(2차 카테고리) 기준 구성 열 순서 — 바디 0 … 핸들 3 */
+/** 전표 경로(2차 카테고리) 기준 구성 열 순서 — 바디 0 … 핸들 4 (구형 4경로는 order·2차 라벨 병행) */
 export function receiptDisplayPartOrder(row: ValveMaterialReceiptSourceRow): number {
-  if (row.assemblyPartOrder != null) return row.assemblyPartOrder;
   const L = assemblySecondaryLabels(row.primaryCategory);
   const sec = row.secondaryCategory.trim();
   if (sec === L.body) return 0;
   if (sec === L.insert) return 1;
-  if (sec === L.stem) return 2;
-  if (sec === L.handle) return 3;
+  if (sec === L.ball) return 2;
+  if (sec === L.stem) return 3;
+  if (sec === L.handle) return 4;
+  if (row.assemblyPartOrder != null) return row.assemblyPartOrder;
   return 99;
 }
 
@@ -244,6 +250,7 @@ export function scheduleToAssemblyDisplayColumns(
     {
       primaryCategoryId: schedule.primaryCategoryId,
       bodyCategoryId: schedule.bodyCategoryId ?? '',
+      ballCategoryId: schedule.ballCategoryId ?? '',
       insertCategoryId: schedule.insertCategoryId ?? '',
       stemCategoryId: schedule.stemCategoryId ?? '',
       handleCategoryId: schedule.handleCategoryId ?? '',
@@ -263,15 +270,25 @@ export function enrichAssemblyScheduleOutboundSourceRows(
 ): ValveMaterialReceiptSourceRow[] {
   const linked = linkOrphanAssemblyScheduleOutboundRows(rows);
   return linked.map((row) => {
-    if (row.displayAssembly) return row;
     const scheduleId = row.assemblyScheduleId.trim();
-    if (!scheduleId || row.assemblyPartOrder == null) return row;
+    if (!scheduleId || row.assemblyPartOrder == null) {
+      if (row.displayAssembly) return row;
+      return row;
+    }
     const schedule = schedulesById.get(scheduleId);
     if (!schedule) return row;
     const full = scheduleToAssemblyDisplayColumns(schedule, categories);
+    const usesBall = assemblySpecUsesBallPart({
+      bodyCategoryId: schedule.bodyCategoryId,
+      ballCategoryId: schedule.ballCategoryId,
+    });
+    const slot = receiptDocAssemblyPartSlot(row.primaryCategory, row.secondaryCategory);
+    const displayAssembly = slot
+      ? assemblySchedulePartDisplayBySlot(full, slot)
+      : assemblySchedulePartDisplayColumns(full, row.assemblyPartOrder ?? 99, usesBall);
     return {
       ...row,
-      displayAssembly: assemblySchedulePartDisplayColumns(full, row.assemblyPartOrder),
+      displayAssembly,
     };
   });
 }

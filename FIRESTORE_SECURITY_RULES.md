@@ -7,6 +7,20 @@
 
 **대체품(mappings 등)**: 읽기/쓰기에 `request.auth != null`이 필요합니다. 일반 회원은 이메일 로그인, 관리자 화면은 **익명 로그인**을 쓰는 경우 Firebase Console에서 **Authentication → 익명** 사용이 켜져 있어야 합니다.
 
+## 조립 완료 (`valveAssemblyCompletions`) — 참고
+
+조립 계획 **현황**의 완료 목록은 **`GET /api/valve/assembly-completions`** 로 불러옵니다(로그인 ID 토큰).  
+Console에 `valveAssemblyCompletions` 규칙이 없어도 완료 목록은 동작합니다.
+
+클라이언트에서 이 컬렉션을 직접 읽을 경우에만 아래 `match`를 `valveAssemblySchedules` **아래**에 추가하고 **게시**하세요.
+
+```javascript
+    match /valveAssemblyCompletions/{completionId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if isAdmin();
+    }
+```
+
 ## 자재재고 현황 (`valveMaterialStockBalances`) 권한 오류 — 빠른 수정
 
 **자재재고 현황**·**입출고 등록**(잔고 갱신)에서 `Missing or insufficient permissions`가 나면, Console 규칙에 아래 `match`가 **없는 것**이 대부분입니다. `valveMaterialReceipts` 블록 **아래**에 추가하고 **게시**하세요.
@@ -124,8 +138,14 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // valveAssemblySchedules: 밸브 조립 일정 (1차별 sortOrder, API로 쓰기)
-    match /valveAssemblySchedules/{scheduleId} {
+  // valveAssemblySchedules: 밸브 조립 일정 (1차별 sortOrder, API로 쓰기)
+  match /valveAssemblySchedules/{scheduleId} {
+    allow read: if request.auth != null;
+    allow create, update, delete: if isAdmin();
+  }
+
+    // valveAssemblyCompletions: 조립 완료 실적 (API로 쓰기, 로그인 사용자 읽기)
+    match /valveAssemblyCompletions/{completionId} {
       allow read: if request.auth != null;
       allow create, update, delete: if isAdmin();
     }

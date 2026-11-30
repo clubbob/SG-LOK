@@ -8,9 +8,11 @@ import { Button, DateInput, Input } from '@/components/ui';
 import { ValveCenteredFeedbackStack } from '@/components/valve/ValveCenteredFeedbackBanner';
 import {
   assemblySecondaryLabels,
+  assemblyTertiaryOptions,
   findSecondaryCategory,
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
+import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
 import {
   subscribeAllValveMaterialCategories,
   subscribeValveMaterialPrimaryCategories,
@@ -34,6 +36,7 @@ import {
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
+  assemblyScheduleIdsWithOverlappingPlannedDates,
   VALVE_ASSEMBLY_REASON_LABELS,
   VALVE_ASSEMBLY_REASON_ORDER,
   VALVE_ASSEMBLY_REASON_STOCK,
@@ -46,6 +49,7 @@ type AssemblyScheduleFormReason = ValveAssemblyScheduleReason | '';
 const EMPTY_FORM = {
   primaryCategoryId: '',
   bodyCategoryId: '',
+  ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
   handleCategoryId: '',
@@ -62,6 +66,7 @@ const EMPTY_FORM = {
 /** 1차 Valve 변경 시에만 비우는 2~6차 사양 */
 const EMPTY_SPEC_FIELDS = {
   bodyCategoryId: '',
+  ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
   handleCategoryId: '',
@@ -142,6 +147,11 @@ export default function AdminValveAssemblySchedulePage() {
     return (primaryCategoryId: string) => order.get(primaryCategoryId) ?? 9999;
   }, [primaryCategories]);
 
+  const overlappingPlannedDateIds = useMemo(
+    () => assemblyScheduleIdsWithOverlappingPlannedDates(schedules),
+    [schedules]
+  );
+
   const primarySkipsSecondary = useMemo(
     () => valveMaterialPrimarySkipsSecondary(primaryLabel),
     [primaryLabel]
@@ -154,6 +164,18 @@ export default function AdminValveAssemblySchedulePage() {
     const sec = findSecondaryCategory(allCategories, form.primaryCategoryId, assemblySecLabels.body);
     return sec ? sortedChildren(allCategories, sec.id) : [];
   }, [allCategories, assemblySecLabels.body, form.primaryCategoryId, primarySkipsSecondary]);
+
+  const ballOptions = useMemo(() => {
+    if (!form.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(allCategories, form.primaryCategoryId, primaryLabel, 'ball');
+  }, [allCategories, form.primaryCategoryId, primaryLabel, primarySkipsSecondary]);
+
+  useEnsureBallAssemblyPartOptions(
+    form.primaryCategoryId,
+    primaryLabel,
+    allCategories,
+    primarySkipsSecondary
+  );
 
   const insertOptions = useMemo(() => {
     if (!form.primaryCategoryId || primarySkipsSecondary) return [];
@@ -339,6 +361,10 @@ export default function AdminValveAssemblySchedulePage() {
         setError(`${VALVE_ASSEMBLY_FORM_LABELS.body} 사양을 선택해 주세요.`);
         return false;
       }
+      if (!form.ballCategoryId) {
+        setError(`${VALVE_ASSEMBLY_FORM_LABELS.ball} 사양을 선택해 주세요.`);
+        return false;
+      }
       if (!form.insertCategoryId) {
         setError(`${VALVE_ASSEMBLY_FORM_LABELS.insert} 사양을 선택해 주세요.`);
         return false;
@@ -356,6 +382,7 @@ export default function AdminValveAssemblySchedulePage() {
       const specCheck = validateAssemblyScheduleMaterialOutbound(
         {
           bodyCategoryId: form.bodyCategoryId,
+          ballCategoryId: form.ballCategoryId,
           insertCategoryId: form.insertCategoryId,
           stemCategoryId: form.stemCategoryId,
           handleCategoryId: form.handleCategoryId,
@@ -386,6 +413,7 @@ export default function AdminValveAssemblySchedulePage() {
   const buildPayload = () => ({
     primaryCategoryId: form.primaryCategoryId,
     bodyCategoryId: primarySkipsSecondary ? null : form.bodyCategoryId || null,
+    ballCategoryId: primarySkipsSecondary ? null : form.ballCategoryId || null,
     insertCategoryId: primarySkipsSecondary ? null : form.insertCategoryId || null,
     stemCategoryId: primarySkipsSecondary ? null : form.stemCategoryId || null,
     handleCategoryId: primarySkipsSecondary ? null : form.handleCategoryId || null,
@@ -451,6 +479,7 @@ export default function AdminValveAssemblySchedulePage() {
     setForm({
       primaryCategoryId: row.primaryCategoryId,
       bodyCategoryId: row.bodyCategoryId ?? '',
+      ballCategoryId: row.ballCategoryId ?? '',
       insertCategoryId: row.insertCategoryId ?? '',
       stemCategoryId: row.stemCategoryId ?? '',
       handleCategoryId: row.handleCategoryId ?? '',
@@ -496,7 +525,7 @@ export default function AdminValveAssemblySchedulePage() {
     <div className="p-4 sm:p-8">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">조립 일정 등록</h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">조립 계획 등록</h1>
           <p className="mt-1 text-sm text-gray-600">밸브 주문·재고 마련을 위한 조립 일정입니다.</p>
         </div>
         <Button
@@ -513,7 +542,7 @@ export default function AdminValveAssemblySchedulePage() {
 
       <div className="mb-8 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
         <h2 className="mb-4 text-lg font-semibold text-gray-900">
-          {editingId ? '조립 일정 수정' : '조립 일정 등록'}
+          {editingId ? '조립 계획 수정' : '조립 계획 등록'}
         </h2>
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -568,7 +597,7 @@ export default function AdminValveAssemblySchedulePage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
             <div>
               <label htmlFor="asm-primary" className="mb-1 block text-sm font-medium text-gray-700">
                 {VALVE_ASSEMBLY_FORM_LABELS.valveType} <span className="text-red-600">*</span>
@@ -636,6 +665,31 @@ export default function AdminValveAssemblySchedulePage() {
                             : '선택'}
                       </option>
                       {insertOptions.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="asm-ball" className="mb-1 block text-sm font-medium text-gray-700">
+                      {VALVE_ASSEMBLY_FORM_LABELS.ball} <span className="text-red-600">*</span>
+                    </label>
+                    <select
+                      id="asm-ball"
+                      value={form.ballCategoryId}
+                      onChange={(e) => setForm((p) => ({ ...p, ballCategoryId: e.target.value }))}
+                      className={valveMaterialSelectClassName}
+                      disabled={Boolean(editingId) || !form.primaryCategoryId}
+                    >
+                      <option value="">
+                        {!form.primaryCategoryId
+                          ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                          : ballOptions.length === 0
+                            ? `${VALVE_ASSEMBLY_FORM_LABELS.ball} 사양 없음`
+                            : '선택'}
+                      </option>
+                      {ballOptions.map((cat) => (
                         <option key={cat.id} value={cat.id}>
                           {cat.label}
                         </option>
@@ -763,7 +817,7 @@ export default function AdminValveAssemblySchedulePage() {
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-4 py-4 sm:px-6">
-          <h2 className="text-lg font-semibold text-gray-900">조립 일정 목록</h2>
+          <h2 className="text-lg font-semibold text-gray-900">조립 계획 목록</h2>
           {listReady && !listError && (
             <p className="mt-1 text-xs text-gray-600">
               <span className="font-medium tabular-nums">{schedules.length}</span>건
@@ -801,11 +855,12 @@ export default function AdminValveAssemblySchedulePage() {
                     </th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
+                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.ball}</th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
+                    <th className={asmScheduleListTh('handlePart')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
                     <th className={asmScheduleListTh('date')}>조립 시작</th>
-                    <th className={asmScheduleListTh('date')}>조립 종료</th>
+                    <th className={asmScheduleListTh('dateEnd')}>조립 종료</th>
                     <th className={asmScheduleListTh('memo')}>비고</th>
                     <th className={asmScheduleListTh('actions')}>관리</th>
                   </tr>
@@ -856,12 +911,18 @@ export default function AdminValveAssemblySchedulePage() {
                         </td>
                         <td
                           className={asmScheduleListTd('part')}
+                          title={categoryLabel(allCategories, row.ballCategoryId)}
+                        >
+                          {row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : ''}
+                        </td>
+                        <td
+                          className={asmScheduleListTd('part')}
                           title={categoryLabel(allCategories, row.stemCategoryId)}
                         >
                           {row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : ''}
                         </td>
                         <td
-                          className={asmScheduleListTd('part')}
+                          className={asmScheduleListTd('handlePart', 'text-gray-900')}
                           title={categoryLabel(allCategories, row.handleCategoryId)}
                         >
                           {row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : ''}
@@ -874,14 +935,26 @@ export default function AdminValveAssemblySchedulePage() {
                             ? categoryLabel(allCategories, row.handleColorCategoryId)
                             : ''}
                         </td>
-                        <td className={asmScheduleListTd('date', 'text-gray-900')}>
+                        <td
+                          className={asmScheduleListTd(
+                            'date',
+                            overlappingPlannedDateIds.has(row.id) ? 'font-medium text-red-600' : 'text-gray-900'
+                          )}
+                        >
                           {row.plannedDateStart || row.plannedDate}
                         </td>
-                        <td className={asmScheduleListTd('date', 'text-gray-900')}>{row.plannedDateEnd}</td>
+                        <td
+                          className={asmScheduleListTd(
+                            'dateEnd',
+                            overlappingPlannedDateIds.has(row.id) ? 'font-medium text-red-600' : 'text-gray-900'
+                          )}
+                        >
+                          {row.plannedDateEnd}
+                        </td>
                         <td className={asmScheduleListTd('memo')}>
                           <button
                             type="button"
-                            className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
+                            className="text-xs sm:text-sm font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
                             disabled={!row.memo.trim()}
                             onClick={() => setMemoPreview(row.memo)}
                           >

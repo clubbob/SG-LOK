@@ -5,13 +5,14 @@
 export const VALVE_PRODUCT_COMPOSITION = {
   valveType: '제품',
   body: '바디',
+  ball: '볼',
   insert: '인써트',
   stem: '스탬',
   handle: '핸들',
   color: '색상',
 } as const;
 
-export const VALVE_PRODUCT_COMPOSITION_SUMMARY = `${VALVE_PRODUCT_COMPOSITION.valveType} · ${VALVE_PRODUCT_COMPOSITION.body} · ${VALVE_PRODUCT_COMPOSITION.insert} · ${VALVE_PRODUCT_COMPOSITION.stem} · ${VALVE_PRODUCT_COMPOSITION.handle} · ${VALVE_PRODUCT_COMPOSITION.color}`;
+export const VALVE_PRODUCT_COMPOSITION_SUMMARY = `${VALVE_PRODUCT_COMPOSITION.valveType} · ${VALVE_PRODUCT_COMPOSITION.body} · ${VALVE_PRODUCT_COMPOSITION.insert} · ${VALVE_PRODUCT_COMPOSITION.ball} · ${VALVE_PRODUCT_COMPOSITION.stem} · ${VALVE_PRODUCT_COMPOSITION.handle} · ${VALVE_PRODUCT_COMPOSITION.color}`;
 
 /** 카테고리 2차 라벨(Body, Key Body, Insert…) → 구성 요소 한글명 */
 export function valvePartCategoryDisplayName(dbLabel: string): string {
@@ -20,6 +21,7 @@ export function valvePartCategoryDisplayName(dbLabel: string): string {
   const map: Record<string, string> = {
     Body: VALVE_PRODUCT_COMPOSITION.body,
     'Key Body': `키 ${VALVE_PRODUCT_COMPOSITION.body}`,
+    Ball: VALVE_PRODUCT_COMPOSITION.ball,
     Insert: VALVE_PRODUCT_COMPOSITION.insert,
     Stem: VALVE_PRODUCT_COMPOSITION.stem,
     Handle: VALVE_PRODUCT_COMPOSITION.handle,
@@ -37,11 +39,12 @@ export function isHandlePartDbLabel(dbLabel: string): boolean {
 export const VALVE_ASSEMBLY_FORM_LABELS = {
   valveType: VALVE_PRODUCT_COMPOSITION.valveType,
   body: VALVE_PRODUCT_COMPOSITION.body,
+  ball: VALVE_PRODUCT_COMPOSITION.ball,
   insert: VALVE_PRODUCT_COMPOSITION.insert,
   stem: VALVE_PRODUCT_COMPOSITION.stem,
   handle: VALVE_PRODUCT_COMPOSITION.handle,
   color: VALVE_PRODUCT_COMPOSITION.color,
 } as const;
 
-/** 조립 일정 목록 테이블 헤더 */
+/** 조립 계획 목록 테이블 헤더 */
 export const VALVE_ASSEMBLY_LIST_HEADERS = VALVE_ASSEMBLY_FORM_LABELS;

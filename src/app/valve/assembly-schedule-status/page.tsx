@@ -39,11 +39,11 @@ export default function ValveAssemblyScheduleStatusPage() {
     <div className="flex min-h-screen flex-col">
       <Header />
       <main className="flex-1 bg-gray-50">
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-12 lg:px-8">
+        <div className="mx-auto w-full max-w-[min(1840px,calc(100vw-2rem))] px-4 py-6 sm:px-6 sm:py-12 lg:px-8">
           <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">조립 일정 현황</h1>
-              <p className="mt-1 text-sm text-gray-600">1차 Valve별 등록된 조립 일정을 조회합니다.</p>
+              <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">조립 계획 현황</h1>
+              <p className="mt-1 text-sm text-gray-600">제품별 등록된 조립 계획 일정을 조회합니다.</p>
             </div>
             <Button
               type="button"

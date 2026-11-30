@@ -1,10 +1,12 @@
 import type { Firestore, WriteBatch } from 'firebase-admin/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
+  assemblySchedulePartDisplayBySlot,
   assemblySchedulePartDisplayColumns,
   assemblySpecReceiptParts,
   categoryAssemblyFormDisplayColumns,
   categoryReceiptPathFromLeaf,
+  receiptDocAssemblyPartSlot,
   type AssemblySpecIdsInput,
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import {
@@ -26,6 +28,7 @@ export type AssemblyScheduleOutboundSource = {
   scheduleId: string;
   primaryCategoryId: string;
   bodyCategoryId: string | null;
+  ballCategoryId: string | null;
   insertCategoryId: string | null;
   stemCategoryId: string | null;
   handleCategoryId: string | null;
@@ -42,6 +45,7 @@ export function assemblyScheduleOutboundParts(
 ): { leafId: string; assemblyPartOrder: number }[] {
   const spec: AssemblySpecIdsInput = {
     bodyCategoryId: src.bodyCategoryId,
+    ballCategoryId: src.ballCategoryId,
     insertCategoryId: src.insertCategoryId,
     stemCategoryId: src.stemCategoryId,
     handleCategoryId: src.handleCategoryId,
@@ -107,6 +111,7 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
     {
       primaryCategoryId: src.primaryCategoryId,
       bodyCategoryId: src.bodyCategoryId ?? '',
+      ballCategoryId: src.ballCategoryId ?? '',
       insertCategoryId: src.insertCategoryId ?? '',
       stemCategoryId: src.stemCategoryId ?? '',
       handleCategoryId: src.handleCategoryId ?? '',
@@ -145,7 +150,17 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
       memo,
       assemblyScheduleId: src.scheduleId,
       assemblyPartOrder,
-      displayAssembly: assemblySchedulePartDisplayColumns(scheduleDisplayColumns, assemblyPartOrder),
+      displayAssembly: (() => {
+        const slot = receiptDocAssemblyPartSlot(primaryLabel, meta.secondaryCategory);
+        if (slot) {
+          return assemblySchedulePartDisplayBySlot(scheduleDisplayColumns, slot);
+        }
+        return assemblySchedulePartDisplayColumns(
+          scheduleDisplayColumns,
+          assemblyPartOrder,
+          Boolean(src.ballCategoryId)
+        );
+      })(),
       createdAt: FieldValue.serverTimestamp(),
       createdBy: src.createdBy,
     });
@@ -167,9 +182,9 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
   return written;
 }
 
-const ASSEMBLY_STOCK_PART_LABELS = ['바디', '인써트', '스템', '핸들'] as const;
+const ASSEMBLY_STOCK_PART_LABELS = ['바디', '인써트', '볼', '스템', '핸들'] as const;
 
-/** 조립 출고 전 — 해당 재고 경로에 입고 이력이 있어야 함 (다른 사양으로 차감되는 것 방지) */
+/** @deprecated 조립 등록 시 입고 없이도 출고·마이너스 재고 허용 — 더 이상 API에서 호출하지 않음 */
 export async function validateAssemblyScheduleStockPathsHaveInbound(
   db: Firestore,
   parts: { leafId: string; assemblyPartOrder: number }[],

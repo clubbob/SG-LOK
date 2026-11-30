@@ -35,9 +35,11 @@ import {
 } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import {
   assemblySecondaryLabels,
+  assemblyTertiaryOptions,
   findSecondaryCategory,
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
+import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import {
   subscribeValveMaterialPrimaryCategories,
@@ -77,6 +79,7 @@ const STOCK_ITEMS_PER_PAGE = 10;
 
 const EMPTY_SPEC_FILTER = {
   bodyCategoryId: '',
+  ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
   handleCategoryId: '',
@@ -87,6 +90,7 @@ type StockAssemblyFilter = Pick<
   CategoryAssemblyForm,
   | 'primaryCategoryId'
   | 'bodyCategoryId'
+  | 'ballCategoryId'
   | 'insertCategoryId'
   | 'stemCategoryId'
   | 'handleCategoryId'
@@ -354,6 +358,23 @@ export function ValveMaterialStockPanel({
     return sec ? sortedChildren(categories, sec.id) : [];
   }, [assemblyFilter.primaryCategoryId, assemblySecLabels.body, categories, primarySkipsSecondary]);
 
+  const ballOptions = useMemo(() => {
+    if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(
+      categories,
+      assemblyFilter.primaryCategoryId,
+      filterPrimaryLabel,
+      'ball'
+    );
+  }, [assemblyFilter.primaryCategoryId, categories, filterPrimaryLabel, primarySkipsSecondary]);
+
+  useEnsureBallAssemblyPartOptions(
+    assemblyFilter.primaryCategoryId,
+    filterPrimaryLabel,
+    categories,
+    primarySkipsSecondary
+  );
+
   const insertOptions = useMemo(() => {
     if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
     const sec = findSecondaryCategory(categories, assemblyFilter.primaryCategoryId, assemblySecLabels.insert);
@@ -588,7 +609,7 @@ export function ValveMaterialStockPanel({
         <p className="mt-1 mb-4 text-sm text-gray-600">
           조립 일정과 동일한 품목 기준으로 재고를 조회합니다. 선택하지 않은 항목은 전체입니다.
         </p>
-        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
             <div>
               <label htmlFor="stock-primary-filter" className="mb-1 block text-sm font-medium text-gray-700">
                 {VALVE_ASSEMBLY_FORM_LABELS.valveType}
@@ -665,6 +686,34 @@ export function ValveMaterialStockPanel({
                         : '전체'}
                     </option>
                     {insertOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="stock-ball-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.ball}
+                  </label>
+                  <select
+                    id="stock-ball-filter"
+                    value={assemblyFilter.ballCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        ballCategoryId: e.target.value,
+                      }))
+                    }
+                    className={valveMaterialSelectClassName}
+                    disabled={!assemblyFilter.primaryCategoryId}
+                  >
+                    <option value="">
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : '전체'}
+                    </option>
+                    {ballOptions.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.label}
                       </option>
@@ -806,6 +855,9 @@ export function ValveMaterialStockPanel({
                     {VALVE_ASSEMBLY_LIST_HEADERS.insert}
                   </th>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
+                    {VALVE_ASSEMBLY_LIST_HEADERS.ball}
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                     {VALVE_ASSEMBLY_LIST_HEADERS.stem}
                   </th>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
@@ -841,6 +893,7 @@ export function ValveMaterialStockPanel({
                       <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.body || '—'}</td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.insert || '—'}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.ball || '—'}</td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || '—'}</td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.handle || '—'}</td>
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || '—'}</td>

@@ -7,6 +7,7 @@ import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_PRODUCT_COMPOSITION } from '@/lib/val
 export type CategoryAssemblyForm = {
   primaryCategoryId: string;
   bodyCategoryId: string;
+  ballCategoryId: string;
   insertCategoryId: string;
   stemCategoryId: string;
   handleCategoryId: string;
@@ -17,6 +18,7 @@ export type CategoryAssemblyForm = {
 export const EMPTY_CATEGORY_ASSEMBLY_FORM: CategoryAssemblyForm = {
   primaryCategoryId: '',
   bodyCategoryId: '',
+  ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
   handleCategoryId: '',
@@ -24,7 +26,7 @@ export const EMPTY_CATEGORY_ASSEMBLY_FORM: CategoryAssemblyForm = {
   label: '',
 };
 
-export type AssemblyPartBranch = 'body' | 'insert' | 'stem' | 'handle';
+export type AssemblyPartBranch = 'body' | 'ball' | 'insert' | 'stem' | 'handle';
 
 export function categoryAncestorChain(
   items: ValveMaterialCategory[],
@@ -47,6 +49,7 @@ export function categoryListAnchorId(form: CategoryAssemblyForm): string {
     form.handleCategoryId ||
     form.stemCategoryId ||
     form.insertCategoryId ||
+    form.ballCategoryId ||
     form.bodyCategoryId ||
     form.primaryCategoryId ||
     ''
@@ -73,13 +76,19 @@ export function categoryRowToAssemblyForm(
   if (!l2) return form;
 
   const putTertiary = (
-    field: 'bodyCategoryId' | 'insertCategoryId' | 'stemCategoryId' | 'handleCategoryId'
+    field:
+      | 'bodyCategoryId'
+      | 'ballCategoryId'
+      | 'insertCategoryId'
+      | 'stemCategoryId'
+      | 'handleCategoryId'
   ) => {
     if (row.level === 3) form[field] = row.id;
     else if (l3) form[field] = l3.id;
   };
 
   if (l2.label === L.body) putTertiary('bodyCategoryId');
+  else if (l2.label === L.ball) putTertiary('ballCategoryId');
   else if (l2.label === L.insert) putTertiary('insertCategoryId');
   else if (l2.label === L.stem) putTertiary('stemCategoryId');
   else if (l2.label === L.handle) {
@@ -103,13 +112,15 @@ export function categoryCreateParentId(
 
   if (form.handleColorCategoryId) return null;
   if (form.handleCategoryId) return form.handleCategoryId;
-  if (form.bodyCategoryId) return form.bodyCategoryId;
-  if (form.insertCategoryId) return form.insertCategoryId;
   if (form.stemCategoryId) return form.stemCategoryId;
+  if (form.insertCategoryId) return form.insertCategoryId;
+  if (form.ballCategoryId) return form.ballCategoryId;
+  if (form.bodyCategoryId) return form.bodyCategoryId;
 
   const L = assemblySecondaryLabels(primaryLabel);
   const branchToKey: Record<AssemblyPartBranch, keyof typeof L> = {
     body: 'body',
+    ball: 'ball',
     insert: 'insert',
     stem: 'stem',
     handle: 'handle',
@@ -122,9 +133,56 @@ export function categoryCreateParentId(
   return form.primaryCategoryId;
 }
 
+const BRANCH_FORM_LABEL: Record<AssemblyPartBranch, string> = {
+  body: VALVE_ASSEMBLY_FORM_LABELS.body,
+  insert: VALVE_ASSEMBLY_FORM_LABELS.insert,
+  ball: VALVE_ASSEMBLY_FORM_LABELS.ball,
+  stem: VALVE_ASSEMBLY_FORM_LABELS.stem,
+  handle: VALVE_ASSEMBLY_FORM_LABELS.handle,
+};
+
+/** 등록 가능한 상위 id — 없으면 사유(한글) */
+export function resolveCategoryCreateParent(
+  form: CategoryAssemblyForm,
+  activeItems: ValveMaterialCategory[],
+  primaryLabel: string,
+  primarySkipsSecondary: boolean,
+  activeBranch: AssemblyPartBranch | null
+): { parentId: string | null; blockReason?: string } {
+  if (!form.primaryCategoryId) {
+    return { parentId: null, blockReason: `${VALVE_ASSEMBLY_FORM_LABELS.valveType}을(를) 선택해 주세요.` };
+  }
+  if (primarySkipsSecondary) {
+    return { parentId: form.primaryCategoryId };
+  }
+  const parentId = categoryCreateParentId(
+    form,
+    activeItems,
+    primaryLabel,
+    primarySkipsSecondary,
+    activeBranch
+  );
+  if (!parentId) {
+    const branchLabel = activeBranch ? BRANCH_FORM_LABEL[activeBranch] : '';
+    const hint = branchLabel
+      ? `「${branchLabel}」 상위(2차) 카테고리가 없습니다. 상단의「기본 카테고리 DB 등록」을 실행해 주세요.`
+      : '상위 카테고리를 찾을 수 없습니다. 구성 칸을 선택한 뒤 다시 시도하거나 기본 카테고리 DB 등록을 실행해 주세요.';
+    return { parentId: null, blockReason: hint };
+  }
+  if (parentId === form.primaryCategoryId && !activeBranch) {
+    return {
+      parentId: null,
+      blockReason:
+        '바디·인써트·볼·스탬·핸들 중 추가할 구성을 선택(콤보 클릭)하거나, 그 아래에 둘 상위 사양을 선택해 주세요.',
+    };
+  }
+  return { parentId };
+}
+
 export type CategoryAssemblyColumns = {
   valveType: string;
   body: string;
+  ball: string;
   insert: string;
   stem: string;
   handle: string;
@@ -140,6 +198,7 @@ export function categoryPathAssemblyColumns(
   const cols: CategoryAssemblyColumns = {
     valveType: primary?.label ?? '',
     body: '',
+    ball: '',
     insert: '',
     stem: '',
     handle: '',
@@ -161,6 +220,7 @@ export function categoryPathAssemblyColumns(
   const detailLabel = row.level === 4 ? row.label : l4?.label ?? '';
 
   if (l2.label === L.body) cols.body = specLabel;
+  else if (l2.label === L.ball) cols.ball = specLabel;
   else if (l2.label === L.insert) cols.insert = specLabel;
   else if (l2.label === L.stem) cols.stem = specLabel;
   else if (l2.label === L.handle) {
@@ -183,6 +243,7 @@ type AssemblySpecForm = Pick<
   CategoryAssemblyForm,
   | 'primaryCategoryId'
   | 'bodyCategoryId'
+  | 'ballCategoryId'
   | 'insertCategoryId'
   | 'stemCategoryId'
   | 'handleCategoryId'
@@ -192,6 +253,7 @@ type AssemblySpecForm = Pick<
 export function countAssemblyReceiptBranches(form: AssemblySpecForm): number {
   let n = 0;
   if (form.bodyCategoryId) n += 1;
+  if (form.ballCategoryId) n += 1;
   if (form.insertCategoryId) n += 1;
   if (form.stemCategoryId) n += 1;
   if (form.handleCategoryId || form.handleColorCategoryId) n += 1;
@@ -203,6 +265,7 @@ export function categoryAssemblyReceiptLeafId(form: AssemblySpecForm): string | 
   if (countAssemblyReceiptBranches(form) !== 1) return null;
   if (form.handleColorCategoryId) return form.handleColorCategoryId;
   if (form.handleCategoryId) return form.handleCategoryId;
+  if (form.ballCategoryId) return form.ballCategoryId;
   if (form.bodyCategoryId) return form.bodyCategoryId;
   if (form.insertCategoryId) return form.insertCategoryId;
   if (form.stemCategoryId) return form.stemCategoryId;
@@ -221,7 +284,7 @@ export function validateCategoryAssemblyReceiptForm(
   if (!categoryAssemblyFilterLeafId(form)) {
     return {
       ok: false,
-      message: `${movementLabel} 등록 시 바디·인써트·스탬·핸들 중 최소 한 가지 사양을 선택해 주세요.`,
+      message: `${movementLabel} 등록 시 바디·인써트·볼·스탬·핸들 중 최소 한 가지 사양을 선택해 주세요.`,
     };
   }
   return { ok: true };
@@ -229,6 +292,7 @@ export function validateCategoryAssemblyReceiptForm(
 
 export type AssemblySpecIdsInput = {
   bodyCategoryId?: string | null;
+  ballCategoryId?: string | null;
   insertCategoryId?: string | null;
   stemCategoryId?: string | null;
   handleCategoryId?: string | null;
@@ -236,7 +300,7 @@ export type AssemblySpecIdsInput = {
 };
 
 /**
- * 바디(0)→인써트(1)→스템(2)→핸들(3) 순 재고 말단.
+ * 바디(0)→인써트(1)→볼(2)→스템(3)→핸들(4) 순 재고 말단 (볼 없음 시 구형 4경로 호환).
  * 색상이 있으면 핸들 단독 경로는 쓰지 않고 색상 말단 1경로만.
  */
 export function assemblySpecReceiptParts(
@@ -247,18 +311,28 @@ export function assemblySpecReceiptParts(
     const leafId = typeof raw === 'string' ? raw.trim() : '';
     if (leafId) parts.push({ leafId, assemblyPartOrder });
   };
+  const ballId = typeof spec.ballCategoryId === 'string' ? spec.ballCategoryId.trim() : '';
+  const legacyFourPart = !ballId;
   push(spec.bodyCategoryId, 0);
   push(spec.insertCategoryId, 1);
-  push(spec.stemCategoryId, 2);
+  if (ballId) {
+    push(ballId, 2);
+  }
+  push(spec.stemCategoryId, legacyFourPart ? 2 : 3);
   const colorId =
     typeof spec.handleColorCategoryId === 'string' ? spec.handleColorCategoryId.trim() : '';
   const handleId = typeof spec.handleCategoryId === 'string' ? spec.handleCategoryId.trim() : '';
+  const handleOrder = legacyFourPart ? 3 : 4;
   if (colorId) {
-    push(colorId, 3);
+    push(colorId, handleOrder);
   } else if (handleId) {
-    push(handleId, 3);
+    push(handleId, handleOrder);
   }
   return parts;
+}
+
+export function assemblySpecUsesBallPart(spec: AssemblySpecIdsInput): boolean {
+  return Boolean(typeof spec.ballCategoryId === 'string' && spec.ballCategoryId.trim());
 }
 
 /** 입·출고 등록 — 구성별 말단 ID (재고와 동일 순서·경로) */
@@ -306,9 +380,9 @@ export function handleReceiptRequiresColorPair(
   return handleCategoryLabelRequiresColorTogether(handle.label);
 }
 
-export type AssemblyReceiptPartSlot = 'body' | 'insert' | 'stem' | 'handle';
+export type AssemblyReceiptPartSlot = 'body' | 'ball' | 'insert' | 'stem' | 'handle';
 
-/** 전표 재고 경로가 바디·인써트·스템·핸들 중 어디인지 */
+/** 전표 재고 경로가 바디·인써트·볼·스템·핸들 중 어디인지 */
 export function receiptDocAssemblyPartSlot(
   primaryCategoryLabel: string,
   secondaryCategoryLabel: string
@@ -316,6 +390,7 @@ export function receiptDocAssemblyPartSlot(
   const L = assemblySecondaryLabels(primaryCategoryLabel);
   const sec = secondaryCategoryLabel.trim();
   if (sec === L.body) return 'body';
+  if (sec === L.ball) return 'ball';
   if (sec === L.insert) return 'insert';
   if (sec === L.stem) return 'stem';
   if (sec === L.handle) return 'handle';
@@ -343,7 +418,7 @@ export function validateCategoryAssemblyMultiReceiptSubmit(
 ): { ok: true } | { ok: false; message: string } {
   const leafIds = categoryAssemblyReceiptLeafIds(form);
   if (leafIds.length === 0) {
-    return { ok: false, message: '바디·인써트·스탬·핸들 중 입·출고할 품목을 선택하세요.' };
+    return { ok: false, message: '바디·인써트·볼·스탬·핸들 중 입·출고할 품목을 선택하세요.' };
   }
   if (handleReceiptRequiresColorPair(form, categories) && !form.handleColorCategoryId.trim()) {
     return {
@@ -374,13 +449,14 @@ export function validateAssemblyScheduleMaterialOutbound(
   categories: ValveMaterialCategory[]
 ): { ok: true; parts: ReturnType<typeof assemblySpecReceiptParts> } | { ok: false; message: string } {
   const body = typeof spec.bodyCategoryId === 'string' ? spec.bodyCategoryId.trim() : '';
+  const ball = typeof spec.ballCategoryId === 'string' ? spec.ballCategoryId.trim() : '';
   const insert = typeof spec.insertCategoryId === 'string' ? spec.insertCategoryId.trim() : '';
   const stem = typeof spec.stemCategoryId === 'string' ? spec.stemCategoryId.trim() : '';
   const handle = typeof spec.handleCategoryId === 'string' ? spec.handleCategoryId.trim() : '';
-  if (!body || !insert || !stem || !handle) {
+  if (!body || !ball || !insert || !stem || !handle) {
     return {
       ok: false,
-      message: '조립 사양(Body·Insert·Stem·Handle)을 모두 선택해 주세요.',
+      message: '조립 사양(바디·인써트·볼·스템·핸들)을 모두 선택해 주세요.',
     };
   }
   const color = typeof spec.handleColorCategoryId === 'string' ? spec.handleColorCategoryId.trim() : '';
@@ -388,6 +464,7 @@ export function validateAssemblyScheduleMaterialOutbound(
     {
       ...EMPTY_CATEGORY_ASSEMBLY_FORM,
       bodyCategoryId: body,
+      ballCategoryId: ball,
       insertCategoryId: insert,
       stemCategoryId: stem,
       handleCategoryId: handle,
@@ -414,8 +491,8 @@ export function validateAssemblyScheduleMaterialOutbound(
     };
   }
   const parts = assemblySpecReceiptParts(spec);
-  if (parts.length !== 4) {
-    return { ok: false, message: '조립 출고에 필요한 구성 경로(4종)를 확인하지 못했습니다.' };
+  if (parts.length !== 5) {
+    return { ok: false, message: '조립 출고에 필요한 구성 경로(5종)를 확인하지 못했습니다.' };
   }
   for (const { leafId } of parts) {
     if (!categoryReceiptPathFromLeaf(categories, leafId)) {
@@ -425,23 +502,48 @@ export function validateAssemblyScheduleMaterialOutbound(
   return { ok: true, parts };
 }
 
+const emptyPartDisplayColumns = (valveType: string): CategoryAssemblyColumns => ({
+  valveType,
+  body: '',
+  ball: '',
+  insert: '',
+  stem: '',
+  handle: '',
+  color: '',
+});
+
+/** 조립 출고 전표 1건 — 해당 슬롯 열만 채움 */
+export function assemblySchedulePartDisplayBySlot(
+  full: CategoryAssemblyColumns,
+  slot: AssemblyReceiptPartSlot
+): CategoryAssemblyColumns {
+  const base = emptyPartDisplayColumns(full.valveType);
+  if (slot === 'body') return { ...base, body: full.body };
+  if (slot === 'insert') return { ...base, insert: full.insert };
+  if (slot === 'ball') return { ...base, ball: full.ball };
+  if (slot === 'stem') return { ...base, stem: full.stem };
+  return { ...base, handle: full.handle, color: full.color };
+}
+
 /** 조립 출고 전표 1건 — 목록에 해당 부품 열만 채움(부품별 행 표시) */
 export function assemblySchedulePartDisplayColumns(
   full: CategoryAssemblyColumns,
-  assemblyPartOrder: number
+  assemblyPartOrder: number,
+  usesBallPart = true
 ): CategoryAssemblyColumns {
-  const base: CategoryAssemblyColumns = {
-    valveType: full.valveType,
-    body: '',
-    insert: '',
-    stem: '',
-    handle: '',
-    color: '',
-  };
+  const base = emptyPartDisplayColumns(full.valveType);
+  if (!usesBallPart) {
+    if (assemblyPartOrder === 0) return { ...base, body: full.body };
+    if (assemblyPartOrder === 1) return { ...base, insert: full.insert };
+    if (assemblyPartOrder === 2) return { ...base, stem: full.stem };
+    return { ...base, handle: full.handle, color: full.color };
+  }
   if (assemblyPartOrder === 0) return { ...base, body: full.body };
   if (assemblyPartOrder === 1) return { ...base, insert: full.insert };
-  if (assemblyPartOrder === 2) return { ...base, stem: full.stem };
-  return { ...base, handle: full.handle, color: full.color };
+  if (assemblyPartOrder === 2) return { ...base, ball: full.ball };
+  if (assemblyPartOrder === 3) return { ...base, stem: full.stem };
+  if (assemblyPartOrder === 4) return { ...base, handle: full.handle, color: full.color };
+  return base;
 }
 
 /** 내역 목록 표시용 — 폼에 고른 6열 라벨 (재고 경로와 별개) */
@@ -454,6 +556,7 @@ export function categoryAssemblyFormDisplayColumns(
   return {
     valveType: primaryLabel,
     body: form.bodyCategoryId ? labelOf(form.bodyCategoryId) : '',
+    ball: form.ballCategoryId ? labelOf(form.ballCategoryId) : '',
     insert: form.insertCategoryId ? labelOf(form.insertCategoryId) : '',
     stem: form.stemCategoryId ? labelOf(form.stemCategoryId) : '',
     handle: form.handleCategoryId ? labelOf(form.handleCategoryId) : '',
@@ -467,6 +570,7 @@ export function categoryAssemblyFilterLeafId(form: AssemblySpecForm): string | n
   if (form.handleCategoryId) return form.handleCategoryId;
   if (form.stemCategoryId) return form.stemCategoryId;
   if (form.insertCategoryId) return form.insertCategoryId;
+  if (form.ballCategoryId) return form.ballCategoryId;
   if (form.bodyCategoryId) return form.bodyCategoryId;
   return null;
 }
@@ -530,6 +634,7 @@ export function mergeCategoryAssemblyColumns(
   const merged: CategoryAssemblyColumns = {
     valveType: '',
     body: '',
+    ball: '',
     insert: '',
     stem: '',
     handle: '',
@@ -538,6 +643,7 @@ export function mergeCategoryAssemblyColumns(
   for (const cols of items) {
     if (cols.valveType) merged.valveType = cols.valveType;
     if (cols.body) merged.body = cols.body;
+    if (cols.ball) merged.ball = cols.ball;
     if (cols.insert) merged.insert = cols.insert;
     if (cols.stem) merged.stem = cols.stem;
     if (cols.handle) merged.handle = cols.handle;
@@ -555,6 +661,7 @@ export function receiptLabelsToAssemblyColumns(
   const cols: CategoryAssemblyColumns = {
     valveType: primaryProductLabel,
     body: '',
+    ball: '',
     insert: '',
     stem: '',
     handle: '',
@@ -564,6 +671,7 @@ export function receiptLabelsToAssemblyColumns(
 
   const L = assemblySecondaryLabels(primaryProductLabel);
   if (secondaryCategory === L.body) cols.body = tertiaryCategory;
+  else if (secondaryCategory === L.ball) cols.ball = tertiaryCategory;
   else if (secondaryCategory === L.insert) cols.insert = tertiaryCategory;
   else if (secondaryCategory === L.stem) cols.stem = tertiaryCategory;
   else if (secondaryCategory === L.handle) {

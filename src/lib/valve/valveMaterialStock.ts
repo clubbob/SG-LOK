@@ -147,21 +147,21 @@ export function aggregateValveMaterialStock(
   return [...map.values()];
 }
 
-/** 재고 행 — 바디 0 … 핸들 3 (입·출고 내역과 동일 기준) */
+/** 재고 행 — 바디 0 … 핸들 4 (입·출고 내역과 동일 기준) */
 export function valveMaterialStockDisplayPartOrder(row: ValveMaterialStockRow): number {
   const L = assemblySecondaryLabels(row.primaryCategory);
   const sec = row.secondaryCategory.trim();
   if (sec === L.body) return 0;
   if (sec === L.insert) return 1;
-  if (sec === L.stem) return 2;
-  if (sec === L.handle) return 3;
+  if (sec === L.ball) return 2;
+  if (sec === L.stem) return 3;
+  if (sec === L.handle) return 4;
   return 99;
 }
 
-/** 입고 없이 출고만 있는 경로(조립 등) — 재고 현황 목록에서 제외 */
-export function shouldHideOutboundOnlyStockRow(row: ValveMaterialStockRow): boolean {
-  if (row.inboundTotal > 0) return false;
-  return row.outboundTotal > 0;
+/** 재고 현황에 표시 (입고 없이 조립 출고만 된 경우 현재고 마이너스로 보여 줌) */
+export function shouldHideOutboundOnlyStockRow(_row: ValveMaterialStockRow): boolean {
+  return false;
 }
 
 /** 제품별 구성 역순(핸들 위·바디 아래), 같은 부품은 사양 라벨 순 */

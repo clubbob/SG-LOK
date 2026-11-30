@@ -21,8 +21,9 @@ export type ValveAssemblyScheduleStatus =
 export type ValveAssemblySchedule = {
   id: string;
   primaryCategoryId: string;
-  /** 조립 사양 — Body·Insert·Stem·Handle·Handle 색 (카테고리 id) */
+  /** 조립 사양 — Body·Ball·Insert·Stem·Handle·Handle 색 (카테고리 id) */
   bodyCategoryId: string | null;
+  ballCategoryId: string | null;
   insertCategoryId: string | null;
   stemCategoryId: string | null;
   handleCategoryId: string | null;
@@ -32,6 +33,8 @@ export type ValveAssemblySchedule = {
   tertiaryCategoryId: string | null;
   quaternaryCategoryId: string | null;
   quantity: number;
+  /** 누적 완료 수량 */
+  completedQuantity: number;
   plannedDateStart: string;
   plannedDateEnd: string;
   /** 이전 단일 예정일(호환) */
@@ -57,3 +60,43 @@ export const VALVE_ASSEMBLY_STATUS_LABELS: Record<ValveAssemblyScheduleStatus, s
   [VALVE_ASSEMBLY_STATUS_COMPLETED]: '완료',
   [VALVE_ASSEMBLY_STATUS_CANCELLED]: '취소',
 };
+
+/** 조립 계획 기간(YYYY-MM-DD). 종료 없으면 시작일과 동일 */
+export function assemblySchedulePlannedRange(
+  row: Pick<ValveAssemblySchedule, 'plannedDateStart' | 'plannedDateEnd' | 'plannedDate'>
+): { start: string; end: string } | null {
+  const start = row.plannedDateStart.trim() || row.plannedDate.trim();
+  const endRaw = row.plannedDateEnd.trim();
+  const end = endRaw || start;
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRe.test(start) || !dateRe.test(end)) return null;
+  return { start, end: end < start ? start : end };
+}
+
+export function assemblySchedulePlannedRangesOverlap(
+  a: { start: string; end: string },
+  b: { start: string; end: string }
+): boolean {
+  return a.start <= b.end && b.start <= a.end;
+}
+
+/** 다른 계획과 조립 기간이 겹치는 일정 id (취소 제외) */
+export function assemblyScheduleIdsWithOverlappingPlannedDates(
+  schedules: ValveAssemblySchedule[]
+): Set<string> {
+  const items = schedules
+    .filter((s) => s.status !== VALVE_ASSEMBLY_STATUS_CANCELLED)
+    .map((s) => ({ id: s.id, range: assemblySchedulePlannedRange(s) }))
+    .filter((x): x is { id: string; range: { start: string; end: string } } => x.range !== null);
+
+  const overlapped = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      if (assemblySchedulePlannedRangesOverlap(items[i].range, items[j].range)) {
+        overlapped.add(items[i].id);
+        overlapped.add(items[j].id);
+      }
+    }
+  }
+  return overlapped;
+}

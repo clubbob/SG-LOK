@@ -65,19 +65,24 @@ export async function POST(request: NextRequest) {
   const db = getAdminDb();
   const col = db.collection(VALVE_MATERIAL_CATEGORIES_COLLECTION);
 
+  if (!parentId) {
+    return NextResponse.json(
+      { message: '상위 카테고리가 필요합니다. 제품·구성을 선택한 뒤 등록해 주세요.' },
+      { status: 400 }
+    );
+  }
+
+  const parentSnap = await col.doc(parentId).get();
+  if (!parentSnap.exists) {
+    return NextResponse.json({ message: '상위 카테고리를 찾을 수 없습니다.' }, { status: 400 });
+  }
+  const parentLevel = parentSnap.data()?.level;
   let level: ValveMaterialCategoryLevel = 1;
-  if (parentId) {
-    const parentSnap = await col.doc(parentId).get();
-    if (!parentSnap.exists) {
-      return NextResponse.json({ message: '상위 카테고리를 찾을 수 없습니다.' }, { status: 400 });
-    }
-    const parentLevel = parentSnap.data()?.level;
-    if (parentLevel === 1) level = 2;
-    else if (parentLevel === 2) level = 3;
-    else if (parentLevel === 3) level = 4;
-    else {
-      return NextResponse.json({ message: '상위 카테고리가 올바르지 않습니다.' }, { status: 400 });
-    }
+  if (parentLevel === 1) level = 2;
+  else if (parentLevel === 2) level = 3;
+  else if (parentLevel === 3) level = 4;
+  else {
+    return NextResponse.json({ message: '상위 카테고리가 올바르지 않습니다.' }, { status: 400 });
   }
 
   const sortOrderRaw = body.sortOrder;

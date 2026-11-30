@@ -16,6 +16,7 @@ export function valveMaterialPrimarySkipsSecondary(primaryLabel: string): boolea
 export const VALVE_CATEGORY_SEED_SECONDARY_HEX_BALL = [
   'Body',
   'Insert',
+  'Ball',
   'Stem',
   'Handle',
 ] as const;
@@ -23,6 +24,7 @@ export const VALVE_CATEGORY_SEED_SECONDARY_HEX_BALL = [
 export const VALVE_CATEGORY_SEED_SECONDARY_KEY_BALL = [
   'Key Body',
   'Insert',
+  'Ball',
   'Stem',
   'Key Handle',
 ] as const;
@@ -31,6 +33,7 @@ export const VALVE_CATEGORY_SEED_SECONDARY_DEFAULT = [
   'Body',
   'Key Body',
   'Insert',
+  'Ball',
   'Key Handle',
   'Stem',
   'Handle',
@@ -79,6 +82,9 @@ export const VALVE_CATEGORY_SEED_TERTIARY_LOK_PT_NPT = [
 ] as const;
 
 export const VALVE_CATEGORY_SEED_TERTIARY_STEM = ['04', '06', '08', '12', '16'] as const;
+
+/** 볼 3차 — 스템과 동일 사양 목록 */
+export const VALVE_CATEGORY_SEED_TERTIARY_BALL = VALVE_CATEGORY_SEED_TERTIARY_STEM;
 
 export const VALVE_CATEGORY_SEED_TERTIARY_KEY_HANDLE = [
   '04 Key',
@@ -137,10 +143,12 @@ export const VALVE_CATEGORY_SEED_QUATERNARIES_BY_PATH: Record<string, readonly s
 
 export const VALVE_CATEGORY_SEED_TERTIARIES_BY_PATH: Record<string, readonly string[]> = {
   [valveCategoryPathKey('Hex Ball Valve', 'Body')]: VALVE_CATEGORY_SEED_TERTIARY_LOK_PT_NPT,
+  [valveCategoryPathKey('Hex Ball Valve', 'Ball')]: VALVE_CATEGORY_SEED_TERTIARY_BALL,
   [valveCategoryPathKey('Hex Ball Valve', 'Insert')]: VALVE_CATEGORY_SEED_TERTIARY_LOK_PT_NPT,
   [valveCategoryPathKey('Hex Ball Valve', 'Stem')]: VALVE_CATEGORY_SEED_TERTIARY_STEM,
   [valveCategoryPathKey('Hex Ball Valve', 'Handle')]: VALVE_CATEGORY_SEED_TERTIARY_HANDLE,
   [valveCategoryPathKey('Key Ball Valve', 'Key Body')]: VALVE_CATEGORY_SEED_TERTIARY_LOK_ONLY,
+  [valveCategoryPathKey('Key Ball Valve', 'Ball')]: VALVE_CATEGORY_SEED_TERTIARY_BALL,
   [valveCategoryPathKey('Key Ball Valve', 'Insert')]: VALVE_CATEGORY_SEED_TERTIARY_KEY_INSERT_LOK,
   [valveCategoryPathKey('Key Ball Valve', 'Stem')]: VALVE_CATEGORY_SEED_TERTIARY_STEM,
   [valveCategoryPathKey('Key Ball Valve', 'Key Handle')]: VALVE_CATEGORY_SEED_TERTIARY_KEY_HANDLE,

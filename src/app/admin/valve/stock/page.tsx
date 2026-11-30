@@ -15,7 +15,8 @@ export default function AdminValveStockPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 재고 현황</h1>
           <p className="mt-1 text-sm text-gray-600">
-            누적 입·출고를 반영한 <span className="font-medium text-gray-800">현재 시점</span> 재고입니다.
+            누적 입·출고 및 조립 계획 등록을 반영한{' '}
+            <span className="font-medium text-gray-800">현재 시점</span> 재고입니다.
           </p>
         </div>
         <Button

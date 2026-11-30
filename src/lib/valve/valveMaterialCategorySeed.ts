@@ -126,6 +126,59 @@ export async function seedValveMaterialCategories(force: boolean): Promise<{ cre
   return { created, skipped: false };
 }
 
+/** 기존 DB 유지 — 시드에 정의된 2차만 부족분 추가 (Ball 등) */
+export async function mergeValveMaterialSecondariesFromSeed(): Promise<{ added: number }> {
+  const db = getAdminDb();
+  const col = db.collection(VALVE_MATERIAL_CATEGORIES_COLLECTION);
+  const snap = await col.get();
+
+  const primaryById = new Map<string, string>();
+  const existingKeys = new Set<string>();
+
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (parseCategoryLevel(data.level) !== 1 || data.active === false) continue;
+    const label = String(data.label ?? '').trim();
+    if (label) primaryById.set(doc.id, label);
+  }
+
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (parseCategoryLevel(data.level) !== 2 || data.active === false) continue;
+    const parentId = typeof data.parentId === 'string' ? data.parentId : null;
+    const label = String(data.label ?? '').trim();
+    const primaryLabel = parentId ? primaryById.get(parentId) : '';
+    if (primaryLabel && label) existingKeys.add(valveCategoryPathKey(primaryLabel, label));
+  }
+
+  let added = 0;
+  for (const [primaryLabel, secondaries] of Object.entries(VALVE_CATEGORY_SEED_SECONDARIES_BY_PRIMARY)) {
+    const primaryId = [...primaryById.entries()].find(([, lbl]) => lbl === primaryLabel)?.[0];
+    if (!primaryId) continue;
+    let sort = 0;
+    for (const secLabel of secondaries) {
+      const pathKey = valveCategoryPathKey(primaryLabel, secLabel);
+      if (existingKeys.has(pathKey)) {
+        sort += 1;
+        continue;
+      }
+      await col.add({
+        level: 2,
+        label: secLabel,
+        parentId: primaryId,
+        sortOrder: sort,
+        active: true,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      existingKeys.add(pathKey);
+      added += 1;
+      sort += 1;
+    }
+  }
+
+  return { added };
+}
+
 /** 기존 DB 유지 — 시드에 정의된 3차만 부족분 추가 */
 export async function mergeValveMaterialTertiariesFromSeed(): Promise<{ added: number }> {
   const db = getAdminDb();

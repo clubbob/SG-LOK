@@ -54,7 +54,7 @@ export {
 /** 2차 목록 정렬 (DB 라벨 Body, Insert… 순 — 표시만) */
 export function valveMaterialPartTypeOrder(primaryLabel: string): string[] {
   const L = assemblySecondaryLabels(primaryLabel);
-  return [L.body, L.insert, L.stem, L.handle];
+  return [L.body, L.insert, L.ball, L.stem, L.handle];
 }
 
 export function sortValveMaterialPartCategories(

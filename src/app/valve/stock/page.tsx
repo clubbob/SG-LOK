@@ -39,12 +39,13 @@ export default function ValveStockPage() {
     <div className="min-h-screen flex flex-col">
       <Header />
       <main className="flex-1 bg-gray-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-12">
+        <div className="mx-auto w-full max-w-[min(1840px,calc(100vw-2rem))] px-4 py-6 sm:px-6 sm:py-12 lg:px-8">
           <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">자재 재고 현황</h1>
               <p className="mt-1 text-sm text-gray-600">
-                누적 입·출고를 반영한 <span className="font-medium text-gray-800">현재 시점</span> 재고입니다.
+                누적 입·출고 및 조립 계획 등록을 반영한{' '}
+                <span className="font-medium text-gray-800">현재 시점</span> 재고입니다.
               </p>
             </div>
             <Button

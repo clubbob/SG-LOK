@@ -133,6 +133,7 @@ export function ValveMaterialAdjustHistorySection({
                 <th className={valveReceiptTh('product')}>{VALVE_ASSEMBLY_LIST_HEADERS.valveType}</th>
                 <th className={valveReceiptTh('body')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
                 <th className={valveReceiptThAssemblyPart()}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
+                <th className={valveReceiptThAssemblyPart()}>{VALVE_ASSEMBLY_LIST_HEADERS.ball}</th>
                 <th className={valveReceiptThAssemblyPart()}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
                 <th className={valveReceiptThAssemblyPart()}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
                 <th className={valveReceiptThAssemblyPart()}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
@@ -165,6 +166,7 @@ export function ValveMaterialAdjustHistorySection({
                       {cols.body || '—'}
                     </td>
                     <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.insert || '—'}</td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.ball || '—'}</td>
                     <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.stem || '—'}</td>
                     <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.handle || '—'}</td>
                     <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.color || '—'}</td>

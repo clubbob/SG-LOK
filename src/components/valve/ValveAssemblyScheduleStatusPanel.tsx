@@ -5,10 +5,24 @@ import {
   ensureFirebaseAuthForAdmin,
   ensureFirebaseAuthForPublicFirestore,
 } from '@/lib/ensureFirebaseAuthForAdmin';
-import { Button } from '@/components/ui';
+import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
+import { readResponseJsonSafe } from '@/lib/utils';
+import { Button, DateInput, Input } from '@/components/ui';
+import { fetchAllValveAssemblyCompletions } from '@/lib/valve/valveAssemblyCompletionClient';
+import {
+  assemblyScheduleCompletedQuantity,
+  assemblyScheduleRemainingQuantity,
+  completionRowCompletedQuantity,
+  completionRowPlannedQuantity,
+  completionRowRemainingQuantity,
+  filterCompletionsByCompletedOnRange,
+  type ValveAssemblyCompletion,
+} from '@/lib/valve/valveAssemblyCompletion';
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
+  assemblyScheduleIdsWithOverlappingPlannedDates,
   VALVE_ASSEMBLY_REASON_LABELS,
+  VALVE_ASSEMBLY_STATUS_CANCELLED,
   type ValveAssemblySchedule,
 } from '@/lib/valve/valveAssemblySchedule';
 import {
@@ -16,6 +30,12 @@ import {
   subscribeValveMaterialPrimaryCategories,
 } from '@/lib/valve/valveMaterialCategoryClient';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
+import {
+  asmScheduleStatusListTd,
+  asmScheduleStatusListTh,
+  VALVE_ASSEMBLY_COMPLETION_LIST_COLGROUP,
+  VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP,
+} from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 import { VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 
 type ValveAssemblyScheduleStatusPanelProps = {
@@ -52,12 +72,15 @@ function formatCreatedAtCompact(ms: number): string {
   return `${yy}.${mm}.${dd} ${h}:${m}`;
 }
 
-const ASM_LIST_TH =
-  'px-2.5 py-1.5 text-left text-xs font-medium text-gray-700 whitespace-nowrap align-middle first:pl-4 last:pr-4';
-const ASM_LIST_TD =
-  'max-w-0 truncate px-2.5 py-1.5 text-xs text-gray-600 whitespace-nowrap align-middle first:pl-4 last:pr-4';
-const ASM_LIST_TD_FIT =
-  'px-2.5 py-1.5 text-xs text-gray-600 whitespace-nowrap align-middle first:pl-4 last:pr-4';
+function todayYmd(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function formatPlanDateCompact(ymd: string): string {
+  const s = ymd.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s || '—';
+  return `${s.slice(2, 4)}.${s.slice(5, 7)}.${s.slice(8, 10)}`;
+}
 
 function legacySpecLabel(items: ValveMaterialCategory[], row: ValveAssemblySchedule): string {
   const parts = [
@@ -76,18 +99,39 @@ export function ValveAssemblyScheduleStatusPanel({
   const [primaryCategories, setPrimaryCategories] = useState<ValveMaterialCategory[]>([]);
   const [allCategories, setAllCategories] = useState<ValveMaterialCategory[]>([]);
   const [schedules, setSchedules] = useState<ValveAssemblySchedule[]>([]);
+  const [completions, setCompletions] = useState<ValveAssemblyCompletion[]>([]);
   const [categoriesReady, setCategoriesReady] = useState(false);
   const [listReady, setListReady] = useState(false);
+  const [completionsReady, setCompletionsReady] = useState(false);
   const [listError, setListError] = useState('');
+  const [completionsError, setCompletionsError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [subscriptionEpoch, setSubscriptionEpoch] = useState(0);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const [memoPreview, setMemoPreview] = useState<string | null>(null);
+  const [completionFilterFrom, setCompletionFilterFrom] = useState('');
+  const [completionFilterTo, setCompletionFilterTo] = useState('');
+  const [completeTarget, setCompleteTarget] = useState<ValveAssemblySchedule | null>(null);
+  const [completeForm, setCompleteForm] = useState({ quantity: '', completedOn: todayYmd(), memo: '' });
+  const [completeSaving, setCompleteSaving] = useState(false);
+  const [completeError, setCompleteError] = useState('');
 
   const primarySortKey = useMemo(() => {
     const order = new Map(primaryCategories.map((c, i) => [c.id, c.sortOrder ?? i]));
     return (id: string) => order.get(id) ?? 9999;
   }, [primaryCategories]);
+
+  const overlappingPlannedDateIds = useMemo(
+    () => assemblyScheduleIdsWithOverlappingPlannedDates(schedules),
+    [schedules]
+  );
+
+  const filteredCompletions = useMemo(
+    () => filterCompletionsByCompletedOnRange(completions, completionFilterFrom, completionFilterTo),
+    [completions, completionFilterFrom, completionFilterTo]
+  );
+
+  const scheduleById = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -104,10 +148,10 @@ export function ValveAssemblyScheduleStatusPanel({
 
   useEffect(() => {
     if (!refreshing) return;
-    if (categoriesReady && listReady) {
+    if (categoriesReady && listReady && completionsReady) {
       setRefreshing(false);
     }
-  }, [refreshing, categoriesReady, listReady]);
+  }, [refreshing, categoriesReady, listReady, completionsReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -180,6 +224,80 @@ export function ValveAssemblyScheduleStatusPanel({
     return subscribeAllValveAssemblySchedules(primarySortKey, onData, onError);
   }, [subscriptionEpoch, forAdmin, primarySortKey, firebaseAuthReady]);
 
+  const loadCompletions = useCallback(async () => {
+    setCompletionsReady(false);
+    try {
+      const items = await fetchAllValveAssemblyCompletions();
+      setCompletions(items);
+      setCompletionsError('');
+    } catch (e) {
+      console.error(e);
+      setCompletions([]);
+      setCompletionsError('조립 완료 목록을 불러오지 못했습니다.');
+    } finally {
+      setCompletionsReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseAuthReady) return;
+    void loadCompletions();
+  }, [subscriptionEpoch, firebaseAuthReady, loadCompletions]);
+
+  const openCompleteModal = (row: ValveAssemblySchedule) => {
+    setCompleteError('');
+    setCompleteTarget(row);
+    const remaining = assemblyScheduleRemainingQuantity(row);
+    setCompleteForm({
+      quantity: remaining > 0 ? String(remaining) : '',
+      completedOn: todayYmd(),
+      memo: '',
+    });
+  };
+
+  const submitCompletion = async () => {
+    if (!completeTarget) return;
+    setCompleteError('');
+    const quantity = Number.parseInt(completeForm.quantity, 10);
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      setCompleteError('완료 수량은 1 이상의 정수로 입력해 주세요.');
+      return;
+    }
+    const remaining = assemblyScheduleRemainingQuantity(completeTarget);
+    if (quantity > remaining) {
+      setCompleteError(`잔여 수량(${remaining})을 초과할 수 없습니다.`);
+      return;
+    }
+    setCompleteSaving(true);
+    try {
+      const res = await fetch('/api/admin/valve/assembly-completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(await getAdminApiAuthHeader()),
+        },
+        body: JSON.stringify({
+          assemblyScheduleId: completeTarget.id,
+          quantity,
+          completedOn: completeForm.completedOn.trim(),
+          memo: completeForm.memo.trim(),
+        }),
+      });
+      const data = await readResponseJsonSafe<{ message?: string }>(res);
+      if (!res.ok) {
+        setCompleteError(data?.message?.trim() || '조립 완료 등록에 실패했습니다.');
+        return;
+      }
+      setCompleteTarget(null);
+      void loadCompletions();
+    } catch (e) {
+      console.error(e);
+      setCompleteError('조립 완료 등록에 실패했습니다.');
+    } finally {
+      setCompleteSaving(false);
+    }
+  };
+
   useEffect(() => {
     onBindRefresh?.(handleRefresh);
   }, [onBindRefresh, handleRefresh]);
@@ -189,12 +307,15 @@ export function ValveAssemblyScheduleStatusPanel({
   }, [refreshing, onRefreshingChange]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {!forAdmin && (
+        <p className="text-sm text-gray-600">완료 수량 등록은 관리자만 할 수 있습니다. 목록은 동일하게 조회됩니다.</p>
+      )}
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-gray-900">조립 일정 목록</h2>
+              <h2 className="text-lg font-semibold text-gray-900">조립 계획 목록</h2>
               {listReady && !listError && (
                 <p className="mt-1 text-xs text-gray-600">
                   <span className="font-medium tabular-nums">{schedules.length}</span>건
@@ -214,103 +335,387 @@ export function ValveAssemblyScheduleStatusPanel({
         ) : schedules.length === 0 ? (
           <p className="p-8 text-center text-gray-500">등록된 조립 일정이 없습니다.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[60rem] table-fixed divide-y divide-gray-200">
+          <div className="min-w-0">
+            <table className="w-full table-fixed divide-y divide-gray-200">
               <colgroup>
-                <col className="w-9" />
-                <col className="w-[5.75rem]" />
-                <col className="w-11" />
-                <col className="w-14" />
-                <col className="w-[14%]" />
-                <col className="w-12" />
-                <col className="w-[10%]" />
-                <col className="w-[5.5%]" />
-                <col className="w-[5.5%]" />
-                <col className="w-[4.5%]" />
-                <col className="w-[6%]" />
-                <col className="w-[5%]" />
-                <col className="w-[5.5rem]" />
-                <col className="w-[5.5rem]" />
-                <col className="w-12" />
+                {VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP.map((pct, i) => (
+                  <col key={i} style={{ width: `${pct}%` }} />
+                ))}
               </colgroup>
               <thead className="bg-gray-50">
                 <tr>
-                  <th className={ASM_LIST_TH}>No.</th>
-                  <th className={ASM_LIST_TH}>등록일시</th>
-                  <th className={ASM_LIST_TH}>목적</th>
-                  <th className={ASM_LIST_TH}>고객사</th>
-                  <th className={ASM_LIST_TH}>제품 코드</th>
-                  <th className={`${ASM_LIST_TH} text-right`}>수량</th>
-                  <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.valveType}</th>
-                  <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
-                  <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
-                  <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
-                  <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
-                  <th className={ASM_LIST_TH}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
-                  <th className={ASM_LIST_TH}>조립 시작</th>
-                  <th className={ASM_LIST_TH}>조립 종료</th>
-                  <th className={`${ASM_LIST_TH} text-center`}>비고</th>
+                  <th className={asmScheduleStatusListTh('no')}>No.</th>
+                  <th className={asmScheduleStatusListTh('registered')}>등록일시</th>
+                  <th className={asmScheduleStatusListTh('reason')}>목적</th>
+                  <th className={asmScheduleStatusListTh('customer')}>고객사</th>
+                  <th className={asmScheduleStatusListTh('code')}>제품 코드</th>
+                  <th className={asmScheduleStatusListTh('qty')}>계획</th>
+                  <th className={asmScheduleStatusListTh('qty')}>완료</th>
+                  <th className={asmScheduleStatusListTh('qty')}>잔여</th>
+                  <th className={asmScheduleStatusListTh('product')}>
+                    {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
+                  </th>
+                  <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
+                  <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
+                  <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.ball}</th>
+                  <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
+                  <th className={asmScheduleStatusListTh('handlePart')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
+                  <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
+                  <th className={asmScheduleStatusListTh('date')}>조립 시작</th>
+                  <th className={asmScheduleStatusListTh('dateEnd')}>조립 종료</th>
+                  <th className={asmScheduleStatusListTh('memo', 'font-normal')}>비고</th>
+                  <th className={asmScheduleStatusListTh('actions', 'font-normal')}>관리</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {schedules.map((row, index) => (
+                {schedules.map((row, index) => {
+                  const completed = assemblyScheduleCompletedQuantity(row);
+                  const remaining = assemblyScheduleRemainingQuantity(row);
+                  const canComplete =
+                    forAdmin &&
+                    row.status !== VALVE_ASSEMBLY_STATUS_CANCELLED &&
+                    remaining > 0;
+                  return (
                   <tr key={row.id} className="hover:bg-gray-50/80">
-                    <td className={`${ASM_LIST_TD_FIT} tabular-nums text-gray-900`}>{index + 1}</td>
-                    <td className={ASM_LIST_TD} title={formatCreatedAt(row.createdAtMs)}>
+                    <td className={asmScheduleStatusListTd('no', 'text-gray-900')}>{index + 1}</td>
+                    <td
+                      className={asmScheduleStatusListTd('registered', 'text-gray-700')}
+                      title={formatCreatedAt(row.createdAtMs)}
+                    >
                       {formatCreatedAtCompact(row.createdAtMs)}
                     </td>
-                    <td className={ASM_LIST_TD}>{VALVE_ASSEMBLY_REASON_LABELS[row.reason]}</td>
-                    <td className={ASM_LIST_TD} title={row.customerOrderRef}>
+                    <td className={asmScheduleStatusListTd('reason')}>
+                      {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
+                    </td>
+                    <td className={asmScheduleStatusListTd('customer')} title={row.customerOrderRef}>
                       {row.customerOrderRef}
                     </td>
-                    <td className={`${ASM_LIST_TD} font-medium text-gray-900`} title={row.valveModel}>
+                    <td
+                      className={asmScheduleStatusListTd('code', 'font-medium text-gray-900')}
+                      title={row.valveModel}
+                    >
                       {row.valveModel}
                     </td>
-                    <td className={`${ASM_LIST_TD_FIT} tabular-nums text-right text-gray-900`}>
-                      {row.quantity}
+                    <td className={asmScheduleStatusListTd('qty', 'text-gray-900')}>{row.quantity}</td>
+                    <td className={asmScheduleStatusListTd('qty', 'text-gray-900')}>{completed}</td>
+                    <td
+                      className={asmScheduleStatusListTd(
+                        'qty',
+                        remaining > 0 ? 'font-medium text-blue-700' : 'text-gray-500'
+                      )}
+                    >
+                      {remaining}
                     </td>
                     <td
-                      className={ASM_LIST_TD}
+                      className={asmScheduleStatusListTd('product', 'text-gray-900')}
                       title={categoryLabel(primaryCategories, row.primaryCategoryId)}
                     >
                       {categoryLabel(primaryCategories, row.primaryCategoryId)}
                     </td>
-                    <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.bodyCategoryId)}>
+                    <td
+                      className={asmScheduleStatusListTd('part', 'text-gray-600')}
+                      title={categoryLabel(allCategories, row.bodyCategoryId)}
+                    >
                       {row.bodyCategoryId
                         ? categoryLabel(allCategories, row.bodyCategoryId)
                         : legacySpecLabel(allCategories, row)}
                     </td>
-                    <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.insertCategoryId)}>
+                    <td
+                      className={asmScheduleStatusListTd('part', 'text-gray-600')}
+                      title={categoryLabel(allCategories, row.insertCategoryId)}
+                    >
                       {row.insertCategoryId ? categoryLabel(allCategories, row.insertCategoryId) : ''}
                     </td>
-                    <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.stemCategoryId)}>
+                    <td
+                      className={asmScheduleStatusListTd('part', 'text-gray-600')}
+                      title={categoryLabel(allCategories, row.ballCategoryId)}
+                    >
+                      {row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : ''}
+                    </td>
+                    <td
+                      className={asmScheduleStatusListTd('part', 'text-gray-600')}
+                      title={categoryLabel(allCategories, row.stemCategoryId)}
+                    >
                       {row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : ''}
                     </td>
-                    <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.handleCategoryId)}>
+                    <td
+                      className={asmScheduleStatusListTd('handlePart', 'text-gray-900')}
+                      title={categoryLabel(allCategories, row.handleCategoryId)}
+                    >
                       {row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : ''}
                     </td>
-                    <td className={ASM_LIST_TD} title={categoryLabel(allCategories, row.handleColorCategoryId)}>
+                    <td
+                      className={asmScheduleStatusListTd('part', 'text-gray-600')}
+                      title={categoryLabel(allCategories, row.handleColorCategoryId)}
+                    >
                       {row.handleColorCategoryId ? categoryLabel(allCategories, row.handleColorCategoryId) : ''}
                     </td>
-                    <td className={ASM_LIST_TD}>{row.plannedDateStart || row.plannedDate}</td>
-                    <td className={ASM_LIST_TD}>{row.plannedDateEnd}</td>
-                    <td className={`${ASM_LIST_TD_FIT} text-center`}>
+                    <td
+                      className={asmScheduleStatusListTd(
+                        'date',
+                        overlappingPlannedDateIds.has(row.id) ? 'font-medium text-red-600' : 'text-gray-900'
+                      )}
+                      title={row.plannedDateStart || row.plannedDate}
+                    >
+                      {formatPlanDateCompact(row.plannedDateStart || row.plannedDate)}
+                    </td>
+                    <td
+                      className={asmScheduleStatusListTd(
+                        'dateEnd',
+                        overlappingPlannedDateIds.has(row.id) ? 'font-medium text-red-600' : 'text-gray-900'
+                      )}
+                      title={row.plannedDateEnd}
+                    >
+                      {formatPlanDateCompact(row.plannedDateEnd)}
+                    </td>
+                    <td className={asmScheduleStatusListTd('memo')}>
                       <button
                         type="button"
-                        className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
+                        className="text-[11px] font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline sm:text-xs"
                         disabled={!row.memo.trim()}
                         onClick={() => setMemoPreview(row.memo)}
                       >
                         보기
                       </button>
                     </td>
+                    <td className={asmScheduleStatusListTd('actions')}>
+                      {canComplete ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 min-w-0 px-1.5 text-[11px] sm:text-xs"
+                          onClick={() => openCompleteModal(row)}
+                        >
+                          완료
+                        </Button>
+                      ) : (
+                        <span className="text-gray-300">—</span>
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
+        <div className="space-y-4 border-b border-gray-200 px-4 py-4 sm:px-6">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">조립 완료 목록</h2>
+            {completionsReady && !completionsError && (
+              <p className="mt-1 text-xs text-gray-600">
+                <span className="font-medium tabular-nums">{filteredCompletions.length}</span>건
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="w-full sm:w-auto sm:min-w-[10rem]">
+              <DateInput
+                label="완료일(부터)"
+                value={completionFilterFrom}
+                onChange={(e) => setCompletionFilterFrom(e.target.value)}
+              />
+            </div>
+            <div className="w-full sm:w-auto sm:min-w-[10rem]">
+              <DateInput
+                label="완료일(까지)"
+                value={completionFilterTo}
+                onChange={(e) => setCompletionFilterTo(e.target.value)}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mb-0.5"
+              disabled={!completionFilterFrom && !completionFilterTo}
+              onClick={() => {
+                setCompletionFilterFrom('');
+                setCompletionFilterTo('');
+              }}
+            >
+              기간 초기화
+            </Button>
+          </div>
+          {(completionFilterFrom || completionFilterTo) && completionsReady && !completionsError && (
+            <p className="text-xs text-gray-600">
+              선택 기간 기준 <span className="font-medium tabular-nums">{filteredCompletions.length}</span>건
+            </p>
+          )}
+          {completionsError && (
+            <p className="text-sm text-red-600" role="alert">
+              {completionsError}
+            </p>
+          )}
+        </div>
+
+        {!completionsReady ? (
+          <p className="p-8 text-center text-gray-600">완료 목록을 불러오는 중…</p>
+        ) : filteredCompletions.length === 0 ? (
+          <p className="p-8 text-center text-gray-500">
+            {completionFilterFrom || completionFilterTo
+              ? '선택한 기간에 해당하는 조립 완료 내역이 없습니다.'
+              : '조립 완료 내역이 없습니다.'}
+          </p>
+        ) : (
+          <div className="min-w-0">
+            <table className="w-full table-fixed divide-y divide-gray-200">
+              <colgroup>
+                {VALVE_ASSEMBLY_COMPLETION_LIST_COLGROUP.map((pct, i) => (
+                  <col key={i} style={{ width: `${pct}%` }} />
+                ))}
+              </colgroup>
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className={asmScheduleStatusListTh('no')}>No.</th>
+                  <th className={asmScheduleStatusListTh('registered')}>등록일시</th>
+                  <th className={asmScheduleStatusListTh('reason')}>목적</th>
+                  <th className={asmScheduleStatusListTh('customer')}>고객사</th>
+                  <th className={asmScheduleStatusListTh('code')}>제품 코드</th>
+                  <th className={asmScheduleStatusListTh('qty')}>계획</th>
+                  <th className={asmScheduleStatusListTh('qty')}>완료</th>
+                  <th className={asmScheduleStatusListTh('qty')}>잔여</th>
+                  <th className={asmScheduleStatusListTh('memo', 'font-normal')}>비고</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {filteredCompletions.map((row, index) => {
+                  const schedule = scheduleById.get(row.assemblyScheduleId);
+                  const planQty = completionRowPlannedQuantity(row, schedule);
+                  const completedQty = completionRowCompletedQuantity(row, schedule);
+                  const remainingQty = completionRowRemainingQuantity(row, schedule);
+                  return (
+                  <tr key={row.id} className="hover:bg-gray-50/80">
+                    <td className={asmScheduleStatusListTd('no', 'text-gray-900')}>{index + 1}</td>
+                    <td
+                      className={asmScheduleStatusListTd('registered', 'text-gray-700')}
+                      title={`등록: ${formatCreatedAt(row.createdAtMs)} · 완료일: ${row.completedOn || '—'}`}
+                    >
+                      {formatCreatedAtCompact(row.createdAtMs)}
+                    </td>
+                    <td className={asmScheduleStatusListTd('reason')}>
+                      {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
+                    </td>
+                    <td className={asmScheduleStatusListTd('customer')}>
+                      {row.customerOrderRef || '—'}
+                    </td>
+                    <td className={asmScheduleStatusListTd('code', 'font-medium text-gray-900')}>
+                      {row.valveModel}
+                    </td>
+                    <td className={asmScheduleStatusListTd('qty', 'text-gray-900')}>{planQty}</td>
+                    <td
+                      className={asmScheduleStatusListTd('qty', 'text-gray-900')}
+                      title={
+                        row.scheduleCompletedQuantityAfter == null
+                          ? `이번 등록 ${row.quantity.toLocaleString()}개`
+                          : undefined
+                      }
+                    >
+                      {completedQty}
+                    </td>
+                    <td
+                      className={asmScheduleStatusListTd(
+                        'qty',
+                        remainingQty > 0 ? 'font-medium text-blue-700' : 'text-gray-500'
+                      )}
+                    >
+                      {remainingQty}
+                    </td>
+                    <td className={asmScheduleStatusListTd('memo')}>
+                      {row.memo.trim() ? (
+                        <button
+                          type="button"
+                          className="text-[11px] font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline sm:text-xs"
+                          onClick={() => setMemoPreview(row.memo)}
+                        >
+                          보기
+                        </button>
+                      ) : (
+                        <span className="text-gray-300">—</span>
+                      )}
+                    </td>
+                  </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {completeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !completeSaving && setCompleteTarget(null)}
+        >
+          <div
+            className="relative w-full max-w-md rounded-lg bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="border-b border-gray-200 px-4 py-3">
+              <h3 className="text-base font-semibold text-gray-900">조립 완료 등록</h3>
+              <p className="mt-1 text-sm text-gray-600">
+                {completeTarget.valveModel} · 잔여{' '}
+                <span className="font-medium tabular-nums">
+                  {assemblyScheduleRemainingQuantity(completeTarget)}
+                </span>
+              </p>
+            </div>
+            <form
+              className="space-y-4 px-4 py-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitCompletion();
+              }}
+            >
+              <Input
+                label="완료 수량"
+                type="number"
+                min={1}
+                required
+                value={completeForm.quantity}
+                onChange={(e) => setCompleteForm((p) => ({ ...p, quantity: e.target.value }))}
+              />
+              <DateInput
+                label="완료일"
+                required
+                value={completeForm.completedOn}
+                onChange={(e) => setCompleteForm((p) => ({ ...p, completedOn: e.target.value }))}
+              />
+              <Input
+                label="비고 (선택)"
+                value={completeForm.memo}
+                onChange={(e) => setCompleteForm((p) => ({ ...p, memo: e.target.value }))}
+              />
+              {completeError && (
+                <p className="text-sm text-red-600" role="alert">
+                  {completeError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={completeSaving}
+                  onClick={() => setCompleteTarget(null)}
+                >
+                  취소
+                </Button>
+                <Button type="submit" size="sm" disabled={completeSaving}>
+                  {completeSaving ? '등록 중…' : '등록'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {memoPreview !== null && (
         <div

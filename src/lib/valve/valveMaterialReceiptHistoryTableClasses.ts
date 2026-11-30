@@ -37,7 +37,7 @@ export const VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP: readonly number[] = [
   3, 7.5, 4, 5.5, 10.5, 4, 7.5, 5, 5, 4.5, 5, 6, 5.5, 5.5, 5.5, 5.5, 10.5,
 ];
 
-/** 조립 계획 현황 (19열: 계획·완료·잔여·관리 포함) — 합 100% */
+/** 조립 계획 현황 (19열: 계획·완료·잔여 … 시작·종료) */
 export const VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP: readonly number[] = [
   2, 5.5, 3, 4.5, 9.5, 3, 3, 3, 9, 5, 5, 3.5, 3.5, 6, 4, 5.5, 5.5, 2, 4,
 ];
@@ -86,10 +86,8 @@ export function asmScheduleListTd(col: AsmScheduleListCol, extra = ''): string {
   return [VALVE_RECEIPT_TABLE_TD, ASM_SCHEDULE_CELL_ALIGN[col], extra].filter(Boolean).join(' ');
 }
 
-const ASM_SCHEDULE_STATUS_TABLE_TH =
-  'px-1 py-1.5 font-medium text-gray-700 text-[11px] leading-tight sm:text-xs align-middle';
-const ASM_SCHEDULE_STATUS_TABLE_TD =
-  'px-1 py-1.5 text-[11px] leading-snug sm:text-xs align-middle';
+const ASM_SCHEDULE_STATUS_TABLE_TH = VALVE_RECEIPT_TABLE_TH;
+const ASM_SCHEDULE_STATUS_TABLE_TD = VALVE_RECEIPT_TABLE_TD;
 
 /** 조립 계획 현황 전용 — 좁은 패딩·줄바꿈(내용 전체 표시) */
 const ASM_SCHEDULE_STATUS_CELL_ALIGN: Record<AsmScheduleListCol, string> = {

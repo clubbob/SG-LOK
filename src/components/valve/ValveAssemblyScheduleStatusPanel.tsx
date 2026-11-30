@@ -6,7 +6,8 @@ import {
   ensureFirebaseAuthForPublicFirestore,
 } from '@/lib/ensureFirebaseAuthForAdmin';
 import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
-import { readResponseJsonSafe } from '@/lib/utils';
+import { DATE_INPUT_PICKER_CLASS, mergeDatePickerOpenHandlers } from '@/lib/dateInput';
+import { cn, readResponseJsonSafe } from '@/lib/utils';
 import { Button, DateInput, Input } from '@/components/ui';
 import { fetchAllValveAssemblyCompletions } from '@/lib/valve/valveAssemblyCompletionClient';
 import {
@@ -80,6 +81,57 @@ function formatPlanDateCompact(ymd: string): string {
   const s = ymd.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s || '—';
   return `${s.slice(2, 4)}.${s.slice(5, 7)}.${s.slice(8, 10)}`;
+}
+
+const INLINE_DATE_INPUT_CLASS = cn(
+  'h-9 shrink-0 rounded-md border border-gray-300 bg-white px-2 text-sm text-gray-900',
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1',
+  DATE_INPUT_PICKER_CLASS
+);
+
+function ValveInlineDateFilter({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const openPicker = (el: HTMLInputElement, defaultPrevented: boolean) => {
+    mergeDatePickerOpenHandlers(el, defaultPrevented);
+  };
+
+  return (
+    <label className="flex items-center gap-2 text-sm text-gray-700">
+      <span className="whitespace-nowrap font-medium">{label}</span>
+      <input
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={cn(INLINE_DATE_INPUT_CLASS, 'w-[9.25rem]')}
+        onPointerDown={(e) => {
+          if (e.button === 0) openPicker(e.currentTarget, e.defaultPrevented);
+        }}
+        onMouseDown={(e) => openPicker(e.currentTarget, e.defaultPrevented)}
+        onClick={(e) => openPicker(e.currentTarget, e.defaultPrevented)}
+      />
+    </label>
+  );
+}
+
+function ListSectionTitle({ title, count, countSuffix }: { title: string; count?: number; countSuffix?: string }) {
+  return (
+    <h2 className="text-lg font-semibold text-gray-900">
+      {title}
+      {count != null && (
+        <span className="ml-2 text-sm font-normal text-gray-600">
+          <span className="font-medium tabular-nums">{count}</span>건
+          {countSuffix ? ` ${countSuffix}` : ''}
+        </span>
+      )}
+    </h2>
+  );
 }
 
 function legacySpecLabel(items: ValveMaterialCategory[], row: ValveAssemblySchedule): string {
@@ -312,17 +364,11 @@ export function ValveAssemblyScheduleStatusPanel({
         <p className="text-sm text-gray-600">완료 수량 등록은 관리자만 할 수 있습니다. 목록은 동일하게 조회됩니다.</p>
       )}
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="border-b border-gray-200 px-4 py-4 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">조립 계획 목록</h2>
-              {listReady && !listError && (
-                <p className="mt-1 text-xs text-gray-600">
-                  <span className="font-medium tabular-nums">{schedules.length}</span>건
-                </p>
-              )}
-            </div>
-          </div>
+        <div className="border-b border-gray-200 px-4 py-3 sm:px-6">
+          <ListSectionTitle
+            title="조립 계획 목록"
+            count={listReady && !listError ? schedules.length : undefined}
+          />
           {listError && (
             <p className="mt-2 text-sm text-red-600" role="alert">
               {listError}
@@ -361,8 +407,8 @@ export function ValveAssemblyScheduleStatusPanel({
                   <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
                   <th className={asmScheduleStatusListTh('handlePart')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
                   <th className={asmScheduleStatusListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
-                  <th className={asmScheduleStatusListTh('date')}>조립 시작</th>
-                  <th className={asmScheduleStatusListTh('dateEnd')}>조립 종료</th>
+                  <th className={asmScheduleStatusListTh('date')}>시작</th>
+                  <th className={asmScheduleStatusListTh('dateEnd')}>종료</th>
                   <th className={asmScheduleStatusListTh('memo', 'font-normal')}>비고</th>
                   <th className={asmScheduleStatusListTh('actions', 'font-normal')}>관리</th>
                 </tr>
@@ -471,7 +517,7 @@ export function ValveAssemblyScheduleStatusPanel({
                     <td className={asmScheduleStatusListTd('memo')}>
                       <button
                         type="button"
-                        className="text-[11px] font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline sm:text-xs"
+                        className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline sm:text-sm"
                         disabled={!row.memo.trim()}
                         onClick={() => setMemoPreview(row.memo)}
                       >
@@ -484,7 +530,7 @@ export function ValveAssemblyScheduleStatusPanel({
                           type="button"
                           variant="outline"
                           size="sm"
-                          className="h-7 min-w-0 px-1.5 text-[11px] sm:text-xs"
+                          className="h-8 min-w-0 px-2 text-xs sm:text-sm"
                           onClick={() => openCompleteModal(row)}
                         >
                           완료
@@ -503,51 +549,43 @@ export function ValveAssemblyScheduleStatusPanel({
       </div>
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="space-y-4 border-b border-gray-200 px-4 py-4 sm:px-6">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900">조립 완료 목록</h2>
-            {completionsReady && !completionsError && (
-              <p className="mt-1 text-xs text-gray-600">
-                <span className="font-medium tabular-nums">{filteredCompletions.length}</span>건
-              </p>
-            )}
-          </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-full sm:w-auto sm:min-w-[10rem]">
-              <DateInput
+        <div className="border-b border-gray-200 px-4 py-3 sm:px-6">
+          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+            <ListSectionTitle
+              title="조립 완료 목록"
+              count={completionsReady && !completionsError ? filteredCompletions.length : undefined}
+              countSuffix={
+                completionFilterFrom || completionFilterTo ? '(기간 필터)' : undefined
+              }
+            />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <ValveInlineDateFilter
                 label="완료일(부터)"
                 value={completionFilterFrom}
-                onChange={(e) => setCompletionFilterFrom(e.target.value)}
+                onChange={setCompletionFilterFrom}
               />
-            </div>
-            <div className="w-full sm:w-auto sm:min-w-[10rem]">
-              <DateInput
+              <ValveInlineDateFilter
                 label="완료일(까지)"
                 value={completionFilterTo}
-                onChange={(e) => setCompletionFilterTo(e.target.value)}
+                onChange={setCompletionFilterTo}
               />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 shrink-0"
+                disabled={!completionFilterFrom && !completionFilterTo}
+                onClick={() => {
+                  setCompletionFilterFrom('');
+                  setCompletionFilterTo('');
+                }}
+              >
+                기간 초기화
+              </Button>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mb-0.5"
-              disabled={!completionFilterFrom && !completionFilterTo}
-              onClick={() => {
-                setCompletionFilterFrom('');
-                setCompletionFilterTo('');
-              }}
-            >
-              기간 초기화
-            </Button>
           </div>
-          {(completionFilterFrom || completionFilterTo) && completionsReady && !completionsError && (
-            <p className="text-xs text-gray-600">
-              선택 기간 기준 <span className="font-medium tabular-nums">{filteredCompletions.length}</span>건
-            </p>
-          )}
           {completionsError && (
-            <p className="text-sm text-red-600" role="alert">
+            <p className="mt-2 text-sm text-red-600" role="alert">
               {completionsError}
             </p>
           )}
@@ -629,7 +667,7 @@ export function ValveAssemblyScheduleStatusPanel({
                       {row.memo.trim() ? (
                         <button
                           type="button"
-                          className="text-[11px] font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline sm:text-xs"
+                          className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline sm:text-sm"
                           onClick={() => setMemoPreview(row.memo)}
                         >
                           보기

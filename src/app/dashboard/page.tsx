@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Header, Footer } from '@/components/layout';
 import { useAuth } from '@/hooks/useAuth';
@@ -14,6 +13,16 @@ import {
   summarizeProductionRequestStats,
 } from '@/lib/production/productionRequestDisplay';
 import { SHOW_DEALER_MENU } from '@/lib/featureFlags';
+import {
+  VALVE_DASHBOARD_EMPTY,
+  VALVE_ASSEMBLY_COMPLETIONS_COLLECTION,
+  VALVE_ASSEMBLY_SCHEDULES_COLLECTION,
+  VALVE_MATERIAL_STOCK_BALANCES_COLLECTION,
+  parseValveDashboardSchedulesFromSnapshot,
+  summarizeValveDashboardStats,
+  type ValveDashboardStats,
+} from '@/lib/valve/valveDashboardStats';
+import { UserDashboardOverview, type DashboardAttentionItem } from '@/components/dashboard';
 
 function isPermissionDeniedError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -57,6 +66,7 @@ export default function DashboardPage() {
     selling: 0,
     paused: 0,
   });
+  const [valveStats, setValveStats] = useState<ValveDashboardStats>(VALVE_DASHBOARD_EMPTY);
   const [loadingStats, setLoadingStats] = useState(true);
   const [showLoginPopup, setShowLoginPopup] = useState(false);
 
@@ -264,6 +274,25 @@ export default function DashboardPage() {
         });
       }
 
+      // 밸브관리 통계
+      try {
+        const [balancesSnap, schedulesSnap, completionsSnap] = await Promise.all([
+          getDocs(collection(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION)),
+          getDocs(query(collection(db, VALVE_ASSEMBLY_SCHEDULES_COLLECTION), where('active', '==', true))),
+          getDocs(collection(db, VALVE_ASSEMBLY_COMPLETIONS_COLLECTION)),
+        ]);
+        const balanceData = balancesSnap.docs.map((d) => d.data() as Record<string, unknown>);
+        const schedules = parseValveDashboardSchedulesFromSnapshot(schedulesSnap.docs);
+        setValveStats(
+          summarizeValveDashboardStats(balanceData, schedules, completionsSnap.size)
+        );
+      } catch (e) {
+        if (!isPermissionDeniedError(e)) {
+          console.error('밸브관리 통계 로드 오류:', e);
+        }
+        setValveStats(VALVE_DASHBOARD_EMPTY);
+      }
+
       // 대체품코드 통계 (권한이 없으면 0으로 안전 처리)
       try {
         const mappings = await fetchAllMappings(db);
@@ -325,6 +354,25 @@ export default function DashboardPage() {
     }
   };
 
+  const attentionItems = useMemo((): DashboardAttentionItem[] => {
+    const items: DashboardAttentionItem[] = [
+      { label: '문의 답변 대기', value: inquiryStats.pending, href: '/mypage/inquiries?status=pending' },
+      {
+        label: '생산 승인 대기',
+        value: productionStats.pendingReview,
+        href: '/production/list?status=pending_review',
+      },
+      { label: '성적서 대기', value: certificateStats.pending, href: '/certificate/list?status=pending' },
+      { label: '밸브 재고 부족 품목', value: valveStats.stockShortage, href: '/valve/stock' },
+      {
+        label: '조립 잔여 계획',
+        value: valveStats.assemblyWithRemaining,
+        href: '/valve/assembly-schedule-status',
+      },
+    ];
+    return items;
+  }, [inquiryStats, productionStats, certificateStats, valveStats]);
+
   if (loading || loadingStats) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -371,410 +419,25 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
-      <main className="flex-1 bg-gray-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          {/* 헤더 */}
-          <div className="mb-4">
-            <h1 className="text-2xl font-bold text-gray-900 mb-1">대시보드</h1>
-            <p className="text-gray-600 text-sm">
-              {userProfile?.name}님, 안녕하세요! 오늘도 좋은 하루 되세요.
-            </p>
+      <main className="flex-1 bg-slate-950">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <div className="mb-5">
+            <h1 className="text-2xl font-bold text-white mb-1 tracking-tight">대시보드</h1>
+            <p className="text-slate-400 text-sm">운영 현황을 시각적으로 요약합니다. 아래 상세 지표도 같은 데이터입니다.</p>
           </div>
 
-          {/* 문의하기 통계 카드 */}
-          <div className="mb-4 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">문의하기</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <Link href="/mypage/inquiries" className="block h-full">
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-3 border border-blue-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">전체 문의</p>
-                      <p className="text-2xl font-bold text-gray-900">{inquiryStats.totalInquiries}</p>
-                    </div>
-                    <div className="bg-blue-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
+          <UserDashboardOverview
+            userName={userProfile?.name}
+            attentionItems={attentionItems}
+            inquiryStats={inquiryStats}
+            productionStats={productionStats}
+            certificateStats={certificateStats}
+            inventoryStats={inventoryStats}
+            valveStats={valveStats}
+            dealerStats={dealerStats}
+            substituteStats={substituteStats}
+          />
 
-              <Link href="/mypage/inquiries?status=pending" className="block h-full">
-                <div className="bg-gradient-to-br from-yellow-50 to-yellow-100 rounded-lg p-3 border border-yellow-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">대기중</p>
-                      <p className="text-2xl font-bold text-gray-900">{inquiryStats.pending}</p>
-                    </div>
-                    <div className="bg-yellow-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/mypage/inquiries?status=read" className="block h-full">
-                <div className="bg-gradient-to-br from-cyan-50 to-cyan-100 rounded-lg p-3 border border-cyan-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">읽음</p>
-                      <p className="text-2xl font-bold text-gray-900">{inquiryStats.read}</p>
-                    </div>
-                    <div className="bg-cyan-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/mypage/inquiries?status=replied" className="block h-full">
-                <div className="bg-gradient-to-br from-green-50 to-green-100 rounded-lg p-3 border border-green-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">답변 완료</p>
-                      <p className="text-2xl font-bold text-gray-900">{inquiryStats.replied}</p>
-                    </div>
-                    <div className="bg-green-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </div>
-          </div>
-
-          {/* 생산관리 통계 카드 */}
-          <div className="mb-4 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">생산관리</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <Link href="/production/list" className="block h-full">
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-3 border border-blue-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">요청 제품</p>
-                      <p className="text-2xl font-bold text-gray-900">{productionStats.totalRequests}</p>
-                    </div>
-                    <div className="bg-blue-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/production/list?status=pending_review" className="block h-full">
-                <div className="bg-gradient-to-br from-yellow-50 to-yellow-100 rounded-lg p-3 border border-yellow-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">대기중</p>
-                      <p className="text-2xl font-bold text-gray-900">{productionStats.pendingReview}</p>
-                    </div>
-                    <div className="bg-yellow-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/production/list?status=in_progress" className="block h-full">
-                <div className="bg-gradient-to-br from-cyan-50 to-cyan-100 rounded-lg p-3 border border-cyan-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">진행중</p>
-                      <p className="text-2xl font-bold text-gray-900">{productionStats.inProgress}</p>
-                    </div>
-                    <div className="bg-cyan-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/production/list?status=completed" className="block h-full">
-                <div className="bg-gradient-to-br from-green-50 to-green-100 rounded-lg p-3 border border-green-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">생산 완료</p>
-                      <p className="text-2xl font-bold text-gray-900">{productionStats.completed}</p>
-                    </div>
-                    <div className="bg-green-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </div>
-          </div>
-
-          {/* 성적서관리 통계 카드 */}
-          <div className="mb-4 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">성적서관리</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <Link href="/certificate/list" className="block h-full">
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-3 border border-blue-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">전체 요청</p>
-                      <p className="text-2xl font-bold text-gray-900">{certificateStats.total}</p>
-                    </div>
-                    <div className="bg-blue-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/certificate/list?status=pending" className="block h-full">
-                <div className="bg-gradient-to-br from-yellow-50 to-yellow-100 rounded-lg p-3 border border-yellow-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">대기중</p>
-                      <p className="text-2xl font-bold text-gray-900">{certificateStats.pending}</p>
-                    </div>
-                    <div className="bg-yellow-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/certificate/list?status=in_progress" className="block h-full">
-                <div className="bg-gradient-to-br from-cyan-50 to-cyan-100 rounded-lg p-3 border border-cyan-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">진행중</p>
-                      <p className="text-2xl font-bold text-gray-900">{certificateStats.inProgress}</p>
-                    </div>
-                    <div className="bg-cyan-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/certificate/list?status=completed" className="block h-full">
-                <div className="bg-gradient-to-br from-green-50 to-green-100 rounded-lg p-3 border border-green-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">완료</p>
-                      <p className="text-2xl font-bold text-gray-900">{certificateStats.completed}</p>
-                    </div>
-                    <div className="bg-green-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </div>
-          </div>
-
-          {/* 재고관리 통계 카드 (관리자 대시보드와 동일 지표) */}
-          <div className="mb-4 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">재고관리</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <Link href="/inventory/status" className="block h-full">
-                <div className="bg-gradient-to-br from-sky-50 to-sky-100 rounded-lg p-3 border border-sky-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">전체 품목</p>
-                      <p className="text-2xl font-bold text-gray-900">{inventoryStats.totalItems}</p>
-                    </div>
-                    <div className="bg-sky-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"
-                        />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/inventory/status?stock=in" className="block h-full">
-                <div className="bg-gradient-to-br from-indigo-50 to-indigo-100 rounded-lg p-3 border border-indigo-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">품목 재고 보유</p>
-                      <p className="text-2xl font-bold text-gray-900">{inventoryStats.inStock}</p>
-                    </div>
-                    <div className="bg-indigo-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M20 7l-8-4-8 4m16 0v10l-8 4m8-14l-8 4m0 10L4 17V7m8 4L4 7m8 4l8-4"
-                        />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/inventory/status?stock=out" className="block h-full">
-                <div className="bg-gradient-to-br from-purple-50 to-purple-100 rounded-lg p-3 border border-purple-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">품목 재고 미보유</p>
-                      <p className="text-2xl font-bold text-gray-900">{inventoryStats.outOfStock}</p>
-                    </div>
-                    <div className="bg-purple-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2 1.586-1.586a2 2 0 012.828 0L20 14m-6-8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-                        />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/inventory/status?plan=exists" className="block h-full">
-                <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 rounded-lg p-3 border border-emerald-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">생산계획 존재</p>
-                      <p className="text-2xl font-bold text-gray-900">{inventoryStats.planExists}</p>
-                    </div>
-                    <div className="bg-emerald-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                        />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </div>
-          </div>
-
-          {/* 대리점관리 바로가기 */}
-          {SHOW_DEALER_MENU && (
-          <div className="mb-4 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">대리점관리</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <Link href="/dealer-customers" className="block h-full">
-                <div className="bg-gradient-to-br from-teal-50 to-teal-100 rounded-lg p-3 border border-teal-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">전체 목록</p>
-                      <p className="text-2xl font-bold text-gray-900">{dealerStats.total}</p>
-                    </div>
-                    <div className="bg-teal-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7h18M5 7v11a1 1 0 001 1h12a1 1 0 001-1V7M9 11h6M9 15h6" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/dealer-customers?status=업체등록중" className="block h-full">
-                <div className="bg-gradient-to-br from-amber-50 to-amber-100 rounded-lg p-3 border border-amber-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">업체등록중</p>
-                      <p className="text-2xl font-bold text-gray-900">{dealerStats.onboarding}</p>
-                    </div>
-                    <div className="bg-amber-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/dealer-customers?status=판매중" className="block h-full">
-                <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 rounded-lg p-3 border border-emerald-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">판매중</p>
-                      <p className="text-2xl font-bold text-gray-900">{dealerStats.selling}</p>
-                    </div>
-                    <div className="bg-emerald-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-
-              <Link href="/dealer-customers?status=거래중단중" className="block h-full">
-                <div className="bg-gradient-to-br from-rose-50 to-rose-100 rounded-lg p-3 border border-rose-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">거래중단중</p>
-                      <p className="text-2xl font-bold text-gray-900">{dealerStats.paused}</p>
-                    </div>
-                    <div className="bg-rose-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </div>
-          </div>
-          )}
-
-          {/* 대체품코드 바로가기 */}
-          <div className="mb-4 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-            <h2 className="text-base font-semibold text-gray-900 mb-3">대체품코드</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              <Link href="/substitute/list" className="block h-full">
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-3 border border-blue-200 hover:shadow-md transition-all hover:scale-[1.02] h-full">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-gray-600 mb-0.5">전체 목록</p>
-                      <p className="text-2xl font-bold text-gray-900">{substituteStats.total}</p>
-                    </div>
-                    <div className="bg-blue-500 rounded-lg p-2">
-                      <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </div>
-          </div>
         </div>
       </main>
       <Footer />

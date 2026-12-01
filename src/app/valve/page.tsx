@@ -38,6 +38,13 @@ export default function ValvePage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-12">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-4 sm:mb-6">밸브관리</h1>
 
+          <p className="text-sm text-gray-600 mb-4">
+            <Link href="/dashboard" className="text-blue-600 hover:underline">
+              대시보드
+            </Link>
+            에서 밸브 재고·조립 요약 지표도 확인할 수 있습니다.
+          </p>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
             <Link href="/valve/stock">
               <div className="bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition-shadow cursor-pointer border-2 border-transparent hover:border-blue-500 h-full">

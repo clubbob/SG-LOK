@@ -7,6 +7,8 @@ import {
   type ValveMaterialMovementType,
 } from '@/lib/valve/valveMaterialCategory';
 import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
+import type { CategoryAssemblyColumns } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import { isHandlePartDbLabel, valvePartCategoryDisplayName } from '@/lib/valve/valveProductComposition';
 
 export function parseValveMaterialReceiptDocForStock(
   data: Record<string, unknown>
@@ -204,6 +206,83 @@ export function valveMaterialStockAdjustmentNet(row: ValveMaterialStockRow): num
 /** 재고 현황 — 현재고 부족(0 이하, 화면 빨간/회색 표시와 동일) */
 export function isValveMaterialStockShortage(row: Pick<ValveMaterialStockRow, 'balance'>): boolean {
   return row.balance <= 0;
+}
+
+/** 구성 열 → 제품·부품·사양 (입출고·조정·묶음 전표) */
+export function categoryAssemblyColumnsToPartSpec(cols: CategoryAssemblyColumns): {
+  product: string;
+  part: string;
+  spec: string;
+} {
+  const product = cols.valveType.trim() || '—';
+  const L = assemblySecondaryLabels(product);
+  const slots: Array<{ part: string; spec: string }> = [];
+
+  const push = (dbLabel: string, spec: string) => {
+    const s = spec.trim();
+    if (!s) return;
+    slots.push({
+      part: valvePartCategoryDisplayName(dbLabel) || dbLabel,
+      spec: s,
+    });
+  };
+
+  push(L.body, cols.body);
+  push(L.insert, cols.insert);
+  push(L.ball, cols.ball);
+  push(L.stem, cols.stem);
+  if (cols.handle || cols.color) {
+    const handleSpec = [cols.handle, cols.color].filter((x) => x.trim()).join(' · ');
+    push(L.handle, handleSpec);
+  }
+
+  if (slots.length === 0) {
+    return { product, part: '—', spec: '—' };
+  }
+  if (slots.length === 1) {
+    return { product, part: slots[0].part, spec: slots[0].spec };
+  }
+  return {
+    product,
+    part: `${slots.length}개 부품`,
+    spec: slots.map((s) => `${s.part} ${s.spec}`).join(' · '),
+  };
+}
+
+/** 조립 계획·완료 — 카테고리 라벨을 한 줄 사양으로 */
+export function assemblyScheduleSpecSummaryLine(parts: {
+  body?: string;
+  insert?: string;
+  ball?: string;
+  stem?: string;
+  handle?: string;
+  color?: string;
+}): string {
+  const segments = [parts.body, parts.insert, parts.ball, parts.stem, parts.handle, parts.color]
+    .map((s) => s?.trim())
+    .filter((s): s is string => Boolean(s));
+  return segments.length > 0 ? segments.join(' · ') : '—';
+}
+
+/** 재고 목록 테이블 — 품목별 1행(부품·사양 열), 조립 8열 분산 방지 */
+export function valveMaterialStockRowTableDisplay(
+  row: Pick<
+    ValveMaterialStockRow,
+    'primaryCategory' | 'secondaryCategory' | 'tertiaryCategory' | 'quaternaryCategory'
+  >
+): { product: string; part: string; spec: string } {
+  const product = row.primaryCategory.trim() || '—';
+  const part =
+    valvePartCategoryDisplayName(row.secondaryCategory) || row.secondaryCategory.trim() || '—';
+  const specParts: string[] = [];
+  const tertiary = row.tertiaryCategory.trim();
+  if (tertiary) specParts.push(tertiary);
+  if (isHandlePartDbLabel(row.secondaryCategory)) {
+    const color = row.quaternaryCategory.trim();
+    if (color) specParts.push(color);
+  }
+  const spec = specParts.join(' · ') || '—';
+  return { product, part, spec };
 }
 
 export function filterValveMaterialStockRows(

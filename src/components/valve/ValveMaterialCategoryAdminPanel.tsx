@@ -22,6 +22,18 @@ import {
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import { valvePartCategoryDisplayName } from '@/lib/valve/valveProductComposition';
+import {
+  VALVE_RECEIPT_TABLE_TD,
+  VALVE_RECEIPT_TABLE_TH,
+  VALVE_TABLE_CLASS,
+  VALVE_TABLE_SHELL,
+  VALVE_TABLE_THEAD,
+} from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
+
+const CATEGORY_TABLE_COLGROUP: readonly number[] = [22, 26, 9, 7, 36];
+const CATEGORY_COMPOSITION_ROW_CLASS = 'bg-slate-200/90 border-y border-slate-300/60';
+const CATEGORY_TABLE_CLASS = `${VALVE_TABLE_CLASS} min-w-0 w-full`;
+const CATEGORY_TABLE_TEXT_CELL = 'text-left align-middle whitespace-normal break-words';
 
 type Props = {
   helpText: string;
@@ -341,7 +353,7 @@ export function ValveMaterialCategoryAdminPanel({ helpText }: Props) {
   };
 
   return (
-    <div className="p-4 sm:p-8 max-w-6xl">
+    <div className="p-4 sm:p-8 w-full min-w-0 max-w-full">
       <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 카테고리 관리</h1>
@@ -380,7 +392,7 @@ export function ValveMaterialCategoryAdminPanel({ helpText }: Props) {
       ) : null}
 
       {ready && primaryCategories.length > 0 && (
-        <div className="grid gap-6 lg:grid-cols-[minmax(220px,280px)_1fr]">
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(240px,18rem)_minmax(0,1fr)]">
           <aside className="rounded-lg border border-gray-200 bg-white shadow-sm">
             <div className="border-b border-gray-100 px-4 py-3">
               <h2 className="text-sm font-semibold text-gray-900">제품</h2>
@@ -502,10 +514,10 @@ export function ValveMaterialCategoryAdminPanel({ helpText }: Props) {
                       ? ' · 등록 시 구성 없음 — 아래에서 기본 구성을 넣을 수 있습니다.'
                       : selectedSkipsComposition
                         ? ' · 구성 트리 없이 사용하는 제품입니다.'
-                        : ' · 트리에서 항목을 펼치고 하위를 추가·수정·삭제하세요.'}
+                        : ' · 표에서 구성을 펼치고 사양·세부를 추가·수정·삭제하세요.'}
                   </p>
                 </div>
-                <div className="max-h-[32rem] overflow-y-auto p-3 sm:p-4">
+                <div className="max-h-[min(70vh,44rem)] overflow-y-auto overflow-x-auto p-3 sm:p-4">
                   {showCompositionBootstrap ? (
                     <div className="space-y-3 py-2">
                       <p className="text-sm text-gray-600">
@@ -659,21 +671,39 @@ function CategoryTree({
     return <p className="text-sm text-gray-500">하위 항목이 없습니다. 구성 줄에서「+ 하위」로 추가하세요.</p>;
   }
   return (
-    <ul className="space-y-1">
-      {roots.map((node) => (
-        <CategoryTreeNode
-          key={node.id}
-          node={node}
-          activeItems={activeItems}
-          depth={0}
-          disabled={disabled}
-          onMove={onMove}
-          onAdd={onAdd}
-          onRename={onRename}
-          onDelete={onDelete}
-        />
-      ))}
-    </ul>
+    <div className={VALVE_TABLE_SHELL}>
+      <table className={CATEGORY_TABLE_CLASS}>
+        <colgroup>
+          {CATEGORY_TABLE_COLGROUP.map((pct, i) => (
+            <col key={i} style={{ width: `${pct}%` }} />
+          ))}
+        </colgroup>
+        <thead className={VALVE_TABLE_THEAD}>
+          <tr>
+            <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>구성</th>
+            <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>사양·이름</th>
+            <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>구분</th>
+            <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>순서</th>
+            <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>관리</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {roots.map((node) => (
+            <CategoryTableRows
+              key={node.id}
+              node={node}
+              activeItems={activeItems}
+              depth={0}
+              disabled={disabled}
+              onMove={onMove}
+              onAdd={onAdd}
+              onRename={onRename}
+              onDelete={onDelete}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -683,18 +713,24 @@ function CompositionSpecQuickAdd({
   disabled,
   inputRef,
   onAdd,
+  variant = 'card',
 }: {
   parent: ValveMaterialCategory;
   disabled: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
   onAdd: (label: string, parentId: string) => Promise<void>;
+  variant?: 'card' | 'table';
 }) {
   const [name, setName] = useState('');
   const title = displayNodeLabel(parent);
 
-  return (
+  const body = (
     <form
-      className="mt-1 rounded-md border border-dashed border-blue-300 bg-blue-50/60 px-3 py-2.5"
+      className={
+        variant === 'table'
+          ? 'flex flex-wrap items-center gap-2 py-0.5'
+          : 'mt-1 rounded-md border border-dashed border-blue-300 bg-blue-50/60 px-3 py-2.5'
+      }
       onSubmit={(e) => {
         e.preventDefault();
         void (async () => {
@@ -704,29 +740,63 @@ function CompositionSpecQuickAdd({
         })();
       }}
     >
-      <p className="mb-2 text-xs text-gray-700">
-        <span className="font-semibold text-gray-900">{title}</span>에 새 사양 추가
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          ref={inputRef}
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="예: 20 Lok"
-          required
-          disabled={disabled}
-          className="h-9 min-w-[8rem] flex-1 rounded-md border border-gray-300 px-2 text-sm"
-        />
-        <Button type="submit" size="sm" disabled={disabled || !name.trim()}>
-          추가
-        </Button>
-      </div>
+      {variant === 'card' ? (
+        <>
+          <p className="mb-2 text-xs text-gray-700">
+            <span className="font-semibold text-gray-900">{title}</span> 아래 자재 추가
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={inputRef}
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder=""
+              required
+              disabled={disabled}
+              className="h-9 min-w-[8rem] flex-1 rounded-md border border-gray-300 px-2 text-sm"
+            />
+            <Button type="submit" size="sm" disabled={disabled || !name.trim()}>
+              추가
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <span className="shrink-0 text-xs text-gray-600">
+            <span className="font-medium text-gray-800">{title}</span> 아래 자재 추가
+          </span>
+          <input
+            ref={inputRef}
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder=""
+            required
+            disabled={disabled}
+            className="h-8 min-w-[8rem] flex-1 rounded-md border border-blue-200 bg-white px-2 text-sm"
+          />
+          <Button type="submit" size="sm" disabled={disabled || !name.trim()}>
+            추가
+          </Button>
+        </>
+      )}
     </form>
   );
+
+  if (variant === 'table') {
+    return (
+      <tr className="bg-blue-50/50">
+        <td colSpan={5} className={`${VALVE_RECEIPT_TABLE_TD} !py-2`}>
+          {body}
+        </td>
+      </tr>
+    );
+  }
+  return body;
 }
 
-function CategoryTreeNode({
+function CategoryTableRows({
   node,
   activeItems,
   depth,
@@ -761,101 +831,139 @@ function CategoryTreeNode({
   const childLevelHint =
     node.level === 2 ? '사양 이름 (예: 04 Lok)' : node.level === 3 ? '색상·세부 이름 (예: Blue)' : '';
 
-  return (
-    <li className="list-none">
-      <div
-        className="group flex flex-wrap items-center gap-1 rounded-md py-1.5 pr-1 hover:bg-gray-50"
-        style={{ paddingLeft: `${depth * 12 + 4}px` }}
-      >
-        {hasChildren ? (
-          <button
-            type="button"
-            className="w-6 shrink-0 text-center text-xs text-gray-500 hover:text-gray-800"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-          >
-            {open ? '▼' : '▶'}
-          </button>
-        ) : (
-          <span className="w-6 shrink-0" />
-        )}
+  const isCompositionRow = node.level === 2;
+  const namePad = isCompositionRow ? 0 : 8 + Math.max(0, depth - 1) * 14;
+  const showToggle = hasChildren || isCompositionRow;
 
-        {editing ? (
-          <form
-            className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void (async () => {
-                const ok = await onRename(node.id, editName);
-                if (ok) setEditing(false);
-              })();
-            }}
-          >
-            <input
-              className="h-8 min-w-[6rem] flex-1 rounded border border-gray-300 px-2 text-sm"
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              autoFocus
-            />
-            <Button type="submit" size="sm" disabled={disabled}>
-              저장
-            </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
-              취소
-            </Button>
-          </form>
-        ) : (
-          <>
-            <span className="min-w-0 flex-1 text-sm text-gray-900">{displayNodeLabel(node)}</span>
-            <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+  return (
+    <>
+      {editing ? (
+        <tr className={isCompositionRow ? CATEGORY_COMPOSITION_ROW_CLASS : undefined}>
+          <td colSpan={5} className={VALVE_RECEIPT_TABLE_TD}>
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void (async () => {
+                  const ok = await onRename(node.id, editName);
+                  if (ok) setEditing(false);
+                })();
+              }}
+            >
+              <span className="text-xs text-gray-500">{isCompositionRow ? '구성' : '이름'}</span>
+              <input
+                className="h-8 min-w-[8rem] flex-1 rounded border border-gray-300 px-2 text-sm"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                autoFocus
+              />
+              <Button type="submit" size="sm" disabled={disabled}>
+                저장
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                취소
+              </Button>
+            </form>
+          </td>
+        </tr>
+      ) : (
+        <tr
+          className={`group ${isCompositionRow ? `${CATEGORY_COMPOSITION_ROW_CLASS} font-semibold text-gray-900` : 'hover:bg-gray-50/80'}`}
+        >
+          <td className={`${VALVE_RECEIPT_TABLE_TD} ${CATEGORY_TABLE_TEXT_CELL}`}>
+            <div className="flex min-w-[8rem] items-start gap-1">
+              {showToggle ? (
+                <button
+                  type="button"
+                  className="w-5 shrink-0 text-center text-[10px] text-gray-500 hover:text-gray-800"
+                  aria-expanded={open}
+                  onClick={() => setOpen((v) => !v)}
+                >
+                  {open ? '▼' : '▶'}
+                </button>
+              ) : (
+                <span className="w-5 shrink-0" />
+              )}
+              {isCompositionRow ? (
+                <button
+                  type="button"
+                  className="text-left text-sm text-gray-900 hover:text-blue-800 hover:underline disabled:opacity-60"
+                  disabled={disabled}
+                  title="구성(부품) 이름 수정 — 예: Body"
+                  onClick={() => setEditing(true)}
+                >
+                  {displayNodeLabel(node)}
+                </button>
+              ) : null}
+            </div>
+          </td>
+          <td className={`${VALVE_RECEIPT_TABLE_TD} ${CATEGORY_TABLE_TEXT_CELL}`}>
+            <span
+              className="block text-sm text-gray-900"
+              style={{ paddingLeft: namePad ? `${namePad}px` : undefined }}
+            >
+              {isCompositionRow ? null : displayNodeLabel(node)}
+            </span>
+          </td>
+          <td className={`${VALVE_RECEIPT_TABLE_TD} text-center`}>
+            <span className="inline-block rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
               {categoryLevelLabel(node.level)}
             </span>
-            <div className="flex shrink-0 items-center gap-px opacity-80 group-hover:opacity-100">
+          </td>
+          <td className={`${VALVE_RECEIPT_TABLE_TD} text-center`}>
+            <div className="inline-flex flex-col items-center gap-0">
               <button
                 type="button"
-                className="rounded px-1 text-[10px] text-gray-600 hover:bg-gray-200 disabled:opacity-30"
+                className="rounded px-1 text-[10px] leading-none text-gray-600 hover:bg-gray-200 disabled:opacity-30"
                 disabled={disabled || idx <= 0}
                 onClick={() => onMove(node, -1)}
+                aria-label="위로"
               >
                 ▲
               </button>
               <button
                 type="button"
-                className="rounded px-1 text-[10px] text-gray-600 hover:bg-gray-200 disabled:opacity-30"
+                className="rounded px-1 text-[10px] leading-none text-gray-600 hover:bg-gray-200 disabled:opacity-30"
                 disabled={disabled || idx < 0 || idx >= siblings.length - 1}
                 onClick={() => onMove(node, 1)}
+                aria-label="아래로"
               >
                 ▼
               </button>
+            </div>
+          </td>
+          <td className={`${VALVE_RECEIPT_TABLE_TD} text-center`}>
+            <div className="flex flex-wrap items-center justify-center gap-0.5">
               {canAdd && node.level !== 2 && (
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={disabled} onClick={() => setAdding(true)}>
-                  {node.level === 3 ? '+ 세부' : '+ 하위'}
-                </Button>
-              )}
-              {canAdd && node.level === 2 && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 text-xs font-medium text-blue-700"
+                  className="h-7 px-1.5 text-xs"
                   disabled={disabled}
-                  onClick={() => {
-                    setOpen(true);
-                    requestAnimationFrame(() => quickAddRef.current?.focus());
-                  }}
+                  onClick={() => setAdding(true)}
                 >
-                  사양 추가
+                  {node.level === 3 ? '+ 세부' : '+ 하위'}
                 </Button>
               )}
-              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={disabled} onClick={() => setEditing(true)}>
-                수정
-              </Button>
+              {!isCompositionRow && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-1.5 text-xs"
+                  disabled={disabled}
+                  onClick={() => setEditing(true)}
+                >
+                  수정
+                </Button>
+              )}
               {!categoryHasActiveChildren(activeItems, node.id) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-2 text-xs text-red-700"
+                  className="h-7 px-1.5 text-xs text-red-700"
                   disabled={disabled}
                   onClick={() => void onDelete(node)}
                 >
@@ -863,67 +971,68 @@ function CategoryTreeNode({
                 </Button>
               )}
             </div>
-          </>
-        )}
-      </div>
+          </td>
+        </tr>
+      )}
 
       {adding && node.level !== 2 && (
-        <form
-          className="mb-2 flex flex-wrap items-end gap-2 py-1"
-          style={{ paddingLeft: `${(depth + 1) * 12 + 28}px` }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void (async () => {
-              await onAdd(childName, node.id);
-              setChildName('');
-              setAdding(false);
-              setOpen(true);
-            })();
-          }}
-        >
-          <Input
-            label={childLevelHint || '이름'}
-            value={childName}
-            onChange={(e) => setChildName(e.target.value)}
-            required
-            className="min-w-[10rem] max-w-xs"
-          />
-          <Button type="submit" size="sm" disabled={disabled}>
-            추가
-          </Button>
-          <Button type="button" size="sm" variant="secondary" onClick={() => setAdding(false)}>
-            취소
-          </Button>
-        </form>
+        <tr className="bg-slate-50/80">
+          <td colSpan={5} className={VALVE_RECEIPT_TABLE_TD}>
+            <form
+              className="flex flex-wrap items-end gap-2"
+              style={{ paddingLeft: `${namePad + 8}px` }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void (async () => {
+                  await onAdd(childName, node.id);
+                  setChildName('');
+                  setAdding(false);
+                  setOpen(true);
+                })();
+              }}
+            >
+              <Input
+                label={childLevelHint || '이름'}
+                value={childName}
+                onChange={(e) => setChildName(e.target.value)}
+                required
+                className="min-w-[10rem] max-w-xs"
+              />
+              <Button type="submit" size="sm" disabled={disabled}>
+                추가
+              </Button>
+              <Button type="button" size="sm" variant="secondary" onClick={() => setAdding(false)}>
+                취소
+              </Button>
+            </form>
+          </td>
+        </tr>
       )}
 
-      {open && (hasChildren || node.level === 2) && (
-        <ul className="space-y-0.5 border-l border-gray-200 ml-3">
-          {children.map((child) => (
-            <CategoryTreeNode
-              key={child.id}
-              node={child}
-              activeItems={activeItems}
-              depth={depth + 1}
-              disabled={disabled}
-              onMove={onMove}
-              onAdd={onAdd}
-              onRename={onRename}
-              onDelete={onDelete}
-            />
-          ))}
-          {node.level === 2 && (
-            <li className="list-none py-1 pr-1" style={{ paddingLeft: `${(depth + 1) * 12 + 4}px` }}>
-              <CompositionSpecQuickAdd
-                parent={node}
-                disabled={disabled}
-                inputRef={quickAddRef}
-                onAdd={onAdd}
-              />
-            </li>
-          )}
-        </ul>
+      {open &&
+        children.map((child) => (
+          <CategoryTableRows
+            key={child.id}
+            node={child}
+            activeItems={activeItems}
+            depth={depth + 1}
+            disabled={disabled}
+            onMove={onMove}
+            onAdd={onAdd}
+            onRename={onRename}
+            onDelete={onDelete}
+          />
+        ))}
+
+      {open && node.level === 2 && (
+        <CompositionSpecQuickAdd
+          parent={node}
+          disabled={disabled}
+          inputRef={quickAddRef}
+          onAdd={onAdd}
+          variant="table"
+        />
       )}
-    </li>
+    </>
   );
 }

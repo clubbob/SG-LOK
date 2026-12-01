@@ -19,7 +19,8 @@ import {
   valveExcelFilenamePrefix,
   valveExcelSheetWithMetaRows,
 } from '@/lib/valve/valveExcelExportMeta';
-import { VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
+import { VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
+import { assemblyScheduleSpecSummaryLine } from '@/lib/valve/valveMaterialStock';
 
 const PLAN_LIST_TITLE = '조립 계획 목록';
 const COMPLETION_LIST_TITLE = '조립 완료 목록';
@@ -87,25 +88,17 @@ function buildPlanExportRows(
       계획: row.quantity,
       완료: completed,
       잔여: remaining,
-      [VALVE_ASSEMBLY_LIST_HEADERS.valveType]: categoryLabel(primaryCategories, row.primaryCategoryId),
-      [VALVE_ASSEMBLY_LIST_HEADERS.body]: row.bodyCategoryId
-        ? categoryLabel(allCategories, row.bodyCategoryId)
-        : legacySpecLabel(allCategories, row),
-      [VALVE_ASSEMBLY_LIST_HEADERS.insert]: row.insertCategoryId
-        ? categoryLabel(allCategories, row.insertCategoryId)
-        : '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.ball]: row.ballCategoryId
-        ? categoryLabel(allCategories, row.ballCategoryId)
-        : '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.stem]: row.stemCategoryId
-        ? categoryLabel(allCategories, row.stemCategoryId)
-        : '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.handle]: row.handleCategoryId
-        ? categoryLabel(allCategories, row.handleCategoryId)
-        : '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.color]: row.handleColorCategoryId
-        ? categoryLabel(allCategories, row.handleColorCategoryId)
-        : '',
+      [VALVE_PRODUCT_COMPOSITION.valveType]: categoryLabel(primaryCategories, row.primaryCategoryId),
+      사양: assemblyScheduleSpecSummaryLine({
+        body: row.bodyCategoryId
+          ? categoryLabel(allCategories, row.bodyCategoryId)
+          : legacySpecLabel(allCategories, row),
+        insert: row.insertCategoryId ? categoryLabel(allCategories, row.insertCategoryId) : '',
+        ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
+        stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
+        handle: row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : '',
+        color: row.handleColorCategoryId ? categoryLabel(allCategories, row.handleColorCategoryId) : '',
+      }),
       시작: formatPlanDateCompact(row.plannedDateStart || row.plannedDate),
       종료: formatPlanDateCompact(row.plannedDateEnd),
       비고: row.memo.trim(),

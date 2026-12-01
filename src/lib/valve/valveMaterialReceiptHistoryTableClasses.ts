@@ -41,6 +41,36 @@ export const VALVE_RECEIPT_COLGROUP_ADJUST_PANEL: readonly number[] = [
   3, 7, 11, 6, 5, 5, 5, 4.5, 5, 4.5, 5.5, 5.5, 33.5,
 ];
 
+/** 목록 테이블 공통 껍데기 (재고·입출고·조립 현황) */
+export const VALVE_TABLE_SHELL = 'min-w-0 overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm';
+export const VALVE_TABLE_CLASS = 'w-full table-fixed border-collapse text-sm min-w-[44rem]';
+export const VALVE_TABLE_THEAD = 'bg-gray-50 border-b border-gray-200';
+
+/** 자재 재고 현황 (No·제품·부품·사양·수량 4열) */
+export const VALVE_MATERIAL_STOCK_COLGROUP: readonly number[] = [4, 17, 11, 22, 9, 9, 10, 10];
+
+/** 자재 재고 현황 관리자 (+선택·관리) */
+export const VALVE_MATERIAL_STOCK_COLGROUP_ADMIN: readonly number[] = [3, 4, 15, 10, 18, 8, 8, 9, 9, 16];
+
+/** 입·출고 내역 (선택·제품코드·부품·사양) */
+export const VALVE_RECEIPT_COLGROUP_INOUT_COMPACT: readonly number[] = [2, 3, 7, 11, 12, 9, 22, 6, 7, 14];
+
+/** 조정 내역 (+조정 전·후) */
+export const VALVE_RECEIPT_COLGROUP_ADJUST_COMPACT: readonly number[] = [2, 3, 7, 11, 9, 20, 6, 6, 6, 14, 12];
+
+/** 재고 패널 조정 내역 (부품·사양) */
+export const VALVE_RECEIPT_COLGROUP_ADJUST_PANEL_COMPACT: readonly number[] = [4, 9, 13, 10, 26, 8, 8, 8, 14];
+
+/** 조립 계획 등록 목록 */
+export const VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP_COMPACT: readonly number[] = [
+  2, 3, 6.5, 3.5, 4, 10, 12, 4.5, 22, 5, 5, 5.5, 5.5, 7.5,
+];
+
+/** 조립 계획 현황 */
+export const VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP_COMPACT: readonly number[] = [
+  2, 5.5, 3, 4.5, 12, 3, 3, 3, 10, 22, 5.5, 5.5, 2, 13,
+];
+
 /** 조립 계획 목록 (선택 + 17열) — 합 100%. 제품·제품코드 열 넓게 */
 export const VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP: readonly number[] = [
   2, 3, 6.5, 3.5, 4, 11, 12, 5, 5, 5, 4.5, 5, 5, 5, 5.5, 5.5, 5, 7.5,
@@ -66,6 +96,7 @@ type AsmScheduleListCol =
   | 'qty'
   | 'product'
   | 'part'
+  | 'spec'
   | 'date'
   | 'dateEnd'
   | 'memo'
@@ -81,7 +112,8 @@ const ASM_SCHEDULE_CELL_ALIGN: Record<AsmScheduleListCol, string> = {
   code: VALVE_TABLE_CELL_PRODUCT_CODE,
   qty: 'text-right tabular-nums whitespace-nowrap',
   product: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
-  part: `text-center ${VALVE_TABLE_CELL_ONE_LINE}`,
+  part: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  spec: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   handlePart: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   date: 'text-center tabular-nums whitespace-nowrap',
   dateEnd: 'text-center tabular-nums whitespace-nowrap pr-3 sm:pr-4',
@@ -110,7 +142,8 @@ const ASM_SCHEDULE_STATUS_CELL_ALIGN: Record<AsmScheduleListCol, string> = {
   code: `${VALVE_TABLE_CELL_PRODUCT_CODE} font-medium`,
   qty: 'text-right tabular-nums whitespace-nowrap',
   product: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
-  part: `text-center ${VALVE_TABLE_CELL_ONE_LINE}`,
+  part: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  spec: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   handlePart: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   date: 'text-center tabular-nums whitespace-nowrap',
   dateEnd: 'text-center tabular-nums whitespace-nowrap',

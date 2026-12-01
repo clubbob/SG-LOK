@@ -1,9 +1,12 @@
 'use client';
 
 import * as XLSX from 'xlsx';
-import { receiptLabelsToAssemblyColumns } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
-import { VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
-import { valveMaterialStockAdjustmentNet, type ValveMaterialStockRow } from '@/lib/valve/valveMaterialStock';
+import { VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
+import {
+  valveMaterialStockAdjustmentNet,
+  valveMaterialStockRowTableDisplay,
+  type ValveMaterialStockRow,
+} from '@/lib/valve/valveMaterialStock';
 import {
   formatValveExcelPrintedAt,
   valveExcelFilenamePrefix,
@@ -14,22 +17,13 @@ import {
 /** 화면 재고 목록과 동일한 열 — 현재 검색·필터 결과 전체(페이지 구분 없음) */
 export function downloadValveMaterialStockXlsx(rows: ValveMaterialStockRow[], filename?: string) {
   const data = rows.map((row, index) => {
-    const cols = receiptLabelsToAssemblyColumns(
-      row.primaryCategory,
-      row.secondaryCategory,
-      row.tertiaryCategory,
-      row.quaternaryCategory
-    );
+    const display = valveMaterialStockRowTableDisplay(row);
     const adjustmentNet = valveMaterialStockAdjustmentNet(row);
     return {
       No: rows.length - index,
-      [VALVE_ASSEMBLY_LIST_HEADERS.valveType]: cols.valveType || '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.body]: cols.body || '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.insert]: cols.insert || '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.ball]: cols.ball || '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.stem]: cols.stem || '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.handle]: cols.handle || '',
-      [VALVE_ASSEMBLY_LIST_HEADERS.color]: cols.color || '',
+      [VALVE_PRODUCT_COMPOSITION.valveType]: display.product,
+      부품: display.part,
+      사양: display.spec,
       입고: row.inboundTotal,
       출고: row.outboundTotal,
       조정합계: adjustmentNet,

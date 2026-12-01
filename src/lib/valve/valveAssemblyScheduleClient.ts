@@ -27,7 +27,11 @@ function optionalId(raw: unknown): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 }
 
-function docToSchedule(id: string, data: Record<string, unknown>): ValveAssemblySchedule {
+/** Firestore 문서 → 조립 일정 (대시보드·목록 공통) */
+export function parseValveAssemblyScheduleDoc(
+  id: string,
+  data: Record<string, unknown>
+): ValveAssemblySchedule {
   const createdAt = data.createdAt as { toMillis?: () => number } | undefined;
   const createdAtMs =
     createdAt && typeof createdAt.toMillis === 'function' ? createdAt.toMillis() : 0;
@@ -92,7 +96,7 @@ export function subscribeAllValveAssemblySchedules(
     q,
     (snap) => {
       const items = snap.docs
-        .map((d) => docToSchedule(d.id, d.data() as Record<string, unknown>))
+        .map((d) => parseValveAssemblyScheduleDoc(d.id, d.data() as Record<string, unknown>))
         .filter((row) => row.active);
       onData(sortAssemblySchedules(items, primarySortKey));
     },
@@ -112,7 +116,7 @@ export function subscribeValveAssemblySchedulesForMaterialDisplay(
   return onSnapshot(
     collection(db, VALVE_ASSEMBLY_SCHEDULES_COLLECTION),
     (snap) => {
-      onData(snap.docs.map((d) => docToSchedule(d.id, d.data() as Record<string, unknown>)));
+      onData(snap.docs.map((d) => parseValveAssemblyScheduleDoc(d.id, d.data() as Record<string, unknown>)));
     },
     (err) => {
       console.error('조립 일정(자재 표시) 조회 오류:', err);
@@ -139,7 +143,7 @@ export function subscribeValveAssemblySchedulesByPrimary(
     q,
     (snap) => {
       const items = snap.docs
-        .map((d) => docToSchedule(d.id, d.data() as Record<string, unknown>))
+        .map((d) => parseValveAssemblyScheduleDoc(d.id, d.data() as Record<string, unknown>))
         .filter((row) => row.active);
       onData(
         sortAssemblySchedules(items, () => 0)

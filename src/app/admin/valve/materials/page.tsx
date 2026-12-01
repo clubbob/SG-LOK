@@ -103,13 +103,18 @@ import {
   stockDeltasFromReceiptDoc,
 } from '@/lib/valve/valveMaterialReceiptMaintenance';
 import { commitValveMaterialReceiptDeletes } from '@/lib/valve/valveMaterialReceiptStockSync';
+import { categoryAssemblyColumnsToPartSpec } from '@/lib/valve/valveMaterialStock';
+import { formatValveQuantity, formatValveSignedDelta } from '@/lib/valve/valveQuantityDisplay';
 import {
-  VALVE_RECEIPT_COLGROUP_ADJUST,
-  VALVE_RECEIPT_COLGROUP_INOUT,
+  VALVE_RECEIPT_COLGROUP_ADJUST_COMPACT,
+  VALVE_RECEIPT_COLGROUP_INOUT_COMPACT,
+  VALVE_RECEIPT_TABLE_TH,
+  VALVE_TABLE_CELL_ONE_LINE,
+  VALVE_TABLE_CLASS,
+  VALVE_TABLE_SHELL,
+  VALVE_TABLE_THEAD,
   valveReceiptTd,
-  valveReceiptTdAssemblyPart,
   valveReceiptTh,
-  valveReceiptThAssemblyPart,
   valveReceiptThQty,
 } from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 type RegistrationTab = typeof VALVE_MATERIAL_MOVEMENT_IN | typeof VALVE_MATERIAL_MOVEMENT_OUT;
@@ -1528,16 +1533,17 @@ export default function AdminValveMaterialsPage() {
             {isAdjustHistory ? '조정' : isInboundHistory ? '입고' : '출고'} 내역이 없습니다.
           </div>
         ) : (
-          <div className="min-w-0 overflow-x-auto">
-            <table className="w-full min-w-[1000px] table-fixed divide-y divide-gray-200 border-collapse">
+          <div className={VALVE_TABLE_SHELL}>
+            <table className={VALVE_TABLE_CLASS}>
               <colgroup>
-                {(isAdjustHistory ? VALVE_RECEIPT_COLGROUP_ADJUST : VALVE_RECEIPT_COLGROUP_INOUT).map(
-                  (pct, i) => (
-                    <col key={i} style={{ width: `${pct}%` }} />
-                  )
-                )}
+                {(isAdjustHistory
+                  ? VALVE_RECEIPT_COLGROUP_ADJUST_COMPACT
+                  : VALVE_RECEIPT_COLGROUP_INOUT_COMPACT
+                ).map((pct, i) => (
+                  <col key={i} style={{ width: `${pct}%` }} />
+                ))}
               </colgroup>
-              <thead className="bg-gray-50">
+              <thead className={VALVE_TABLE_THEAD}>
                 <tr>
                   <th className={valveReceiptTh('select')}>
                     <span className="sr-only">선택</span>
@@ -1561,24 +1567,8 @@ export default function AdminValveMaterialsPage() {
                     {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
                   </th>
                   {!isAdjustHistory && <th className={valveReceiptTh('code')}>제품 코드</th>}
-                  <th className={valveReceiptTh('body')}>
-                    {VALVE_ASSEMBLY_LIST_HEADERS.body}
-                  </th>
-                  <th className={valveReceiptThAssemblyPart()}>
-                    {VALVE_ASSEMBLY_LIST_HEADERS.insert}
-                  </th>
-                  <th className={valveReceiptThAssemblyPart()}>
-                    {VALVE_ASSEMBLY_LIST_HEADERS.ball}
-                  </th>
-                  <th className={valveReceiptThAssemblyPart()}>
-                    {VALVE_ASSEMBLY_LIST_HEADERS.stem}
-                  </th>
-                  <th className={valveReceiptThAssemblyPart()}>
-                    {VALVE_ASSEMBLY_LIST_HEADERS.handle}
-                  </th>
-                  <th className={valveReceiptThAssemblyPart()}>
-                    {VALVE_ASSEMBLY_LIST_HEADERS.color}
-                  </th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>부품</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>사양</th>
                   {isAdjustHistory ? (
                     <>
                       <th className={valveReceiptThQty()}>조정 전</th>
@@ -1597,10 +1587,10 @@ export default function AdminValveMaterialsPage() {
                 {pagedListRows.map((row, index) => {
                   const rowNo =
                     listRows.length - ((listEffectivePage - 1) * RECEIPT_ITEMS_PER_PAGE + index);
-                  const cols = row.assembly;
+                  const display = categoryAssemblyColumnsToPartSpec(row.assembly);
                   const dateTitle = formatReceiptDateTimeLabel(row.receivedOn);
                   return (
-                  <tr key={row.id} className="hover:bg-gray-50">
+                  <tr key={row.id} className="hover:bg-gray-50/80">
                     <td className={valveReceiptTd('no', 'whitespace-nowrap')}>
                       <input
                         type="checkbox"
@@ -1620,9 +1610,9 @@ export default function AdminValveMaterialsPage() {
                     </td>
                     <td
                       className={valveReceiptTd('product', 'text-gray-900')}
-                      title={cols.valveType}
+                      title={display.product}
                     >
-                      {cols.valveType}
+                      {display.product}
                     </td>
                     {!isAdjustHistory && (
                       <td
@@ -1632,28 +1622,22 @@ export default function AdminValveMaterialsPage() {
                         {receiptProductCodeLabel(row.memo)}
                       </td>
                     )}
-                    <td className={valveReceiptTd('body', 'text-gray-600')} title={cols.body}>
-                      {cols.body}
+                    <td
+                      className={`${valveReceiptTd('product', 'text-gray-700 font-medium')} ${VALVE_TABLE_CELL_ONE_LINE}`}
+                      title={display.part}
+                    >
+                      {display.part}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.insert}>
-                      {cols.insert}
-                    </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.ball}>
-                      {cols.ball}
-                    </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.stem}>
-                      {cols.stem}
-                    </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.handle}>
-                      {cols.handle}
-                    </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.color}>
-                      {cols.color}
+                    <td
+                      className={`${valveReceiptTd('product', 'text-gray-600')} ${VALVE_TABLE_CELL_ONE_LINE}`}
+                      title={display.spec}
+                    >
+                      {display.spec}
                     </td>
                     {isAdjustHistory ? (
                       <>
                         <td className={valveReceiptTd('qty', 'text-gray-900 whitespace-nowrap')}>
-                          {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : ''}
+                          {row.balanceBefore != null ? formatValveQuantity(row.balanceBefore) : ''}
                         </td>
                         <td
                           className={valveReceiptTd(
@@ -1667,10 +1651,10 @@ export default function AdminValveMaterialsPage() {
                             }`
                           )}
                         >
-                          {row.balanceDelta > 0 ? `+${row.balanceDelta.toLocaleString()}` : row.balanceDelta.toLocaleString()}
+                          {formatValveSignedDelta(row.balanceDelta)}
                         </td>
                         <td className={valveReceiptTd('qty', 'font-medium text-blue-700 whitespace-nowrap')}>
-                          {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : ''}
+                          {row.balanceAfter != null ? formatValveQuantity(row.balanceAfter) : ''}
                         </td>
                       </>
                     ) : (

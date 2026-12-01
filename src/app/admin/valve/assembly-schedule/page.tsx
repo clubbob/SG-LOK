@@ -27,8 +27,12 @@ import {
   VALVE_ADMIN_FORM_FOOTER_GRID,
   VALVE_ADMIN_FORM_MEMO_COL,
 } from '@/lib/valve/valveAdminFormLayout';
+import { assemblyScheduleSpecSummaryLine } from '@/lib/valve/valveMaterialStock';
 import {
-  VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP,
+  VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP_COMPACT,
+  VALVE_TABLE_CLASS,
+  VALVE_TABLE_SHELL,
+  VALVE_TABLE_THEAD,
   asmScheduleListTd,
   asmScheduleListTh,
 } from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
@@ -1037,14 +1041,14 @@ export default function AdminValveAssemblySchedulePage() {
               : `${assemblyScheduleLineListTabLabel(listLineTab)}에 등록된 조립 계획이 없습니다.`}
           </p>
         ) : (
-          <div className="min-w-0 overflow-x-auto">
-              <table className="w-full min-w-[1100px] table-fixed divide-y divide-gray-200 border-collapse">
+          <div className={VALVE_TABLE_SHELL}>
+              <table className={VALVE_TABLE_CLASS}>
                 <colgroup>
-                  {VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP.map((pct, i) => (
+                  {VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP_COMPACT.map((pct, i) => (
                     <col key={i} style={{ width: `${pct}%` }} />
                   ))}
                 </colgroup>
-                <thead className="bg-gray-50">
+                <thead className={VALVE_TABLE_THEAD}>
                   <tr>
                     <th className={asmScheduleListTh('select')}>
                       <span className="sr-only">선택</span>
@@ -1069,12 +1073,7 @@ export default function AdminValveAssemblySchedulePage() {
                     </th>
                     <th className={asmScheduleListTh('code')}>제품 코드</th>
                     <th className={asmScheduleListTh('qty')}>수량</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.ball}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
-                    <th className={asmScheduleListTh('handlePart')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
+                    <th className={asmScheduleListTh('spec')}>사양</th>
                     <th className={asmScheduleListTh('date')}>조립 시작</th>
                     <th className={asmScheduleListTh('dateEnd')}>조립 종료</th>
                     <th className={asmScheduleListTh('memo')}>비고</th>
@@ -1118,48 +1117,40 @@ export default function AdminValveAssemblySchedulePage() {
                         </td>
                         <td className={asmScheduleListTd('qty', 'text-gray-900')}>{row.quantity}</td>
                         <td
-                          className={asmScheduleListTd('part')}
-                          title={
-                            row.bodyCategoryId
+                          className={asmScheduleListTd('spec', 'text-gray-700')}
+                          title={assemblyScheduleSpecSummaryLine({
+                            body: row.bodyCategoryId
                               ? categoryLabel(allCategories, row.bodyCategoryId)
-                              : legacySpecLabel(allCategories, row)
-                          }
+                              : legacySpecLabel(allCategories, row),
+                            insert: row.insertCategoryId
+                              ? categoryLabel(allCategories, row.insertCategoryId)
+                              : '',
+                            ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
+                            stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
+                            handle: row.handleCategoryId
+                              ? categoryLabel(allCategories, row.handleCategoryId)
+                              : '',
+                            color: row.handleColorCategoryId
+                              ? categoryLabel(allCategories, row.handleColorCategoryId)
+                              : '',
+                          })}
                         >
-                          {row.bodyCategoryId
-                            ? categoryLabel(allCategories, row.bodyCategoryId)
-                            : legacySpecLabel(allCategories, row)}
-                        </td>
-                        <td
-                          className={asmScheduleListTd('part')}
-                          title={categoryLabel(allCategories, row.insertCategoryId)}
-                        >
-                          {row.insertCategoryId ? categoryLabel(allCategories, row.insertCategoryId) : ''}
-                        </td>
-                        <td
-                          className={asmScheduleListTd('part')}
-                          title={categoryLabel(allCategories, row.ballCategoryId)}
-                        >
-                          {row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : ''}
-                        </td>
-                        <td
-                          className={asmScheduleListTd('part')}
-                          title={categoryLabel(allCategories, row.stemCategoryId)}
-                        >
-                          {row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : ''}
-                        </td>
-                        <td
-                          className={asmScheduleListTd('handlePart', 'text-gray-900')}
-                          title={categoryLabel(allCategories, row.handleCategoryId)}
-                        >
-                          {row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : ''}
-                        </td>
-                        <td
-                          className={asmScheduleListTd('part')}
-                          title={categoryLabel(allCategories, row.handleColorCategoryId)}
-                        >
-                          {row.handleColorCategoryId
-                            ? categoryLabel(allCategories, row.handleColorCategoryId)
-                            : ''}
+                          {assemblyScheduleSpecSummaryLine({
+                            body: row.bodyCategoryId
+                              ? categoryLabel(allCategories, row.bodyCategoryId)
+                              : legacySpecLabel(allCategories, row),
+                            insert: row.insertCategoryId
+                              ? categoryLabel(allCategories, row.insertCategoryId)
+                              : '',
+                            ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
+                            stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
+                            handle: row.handleCategoryId
+                              ? categoryLabel(allCategories, row.handleCategoryId)
+                              : '',
+                            color: row.handleColorCategoryId
+                              ? categoryLabel(allCategories, row.handleColorCategoryId)
+                              : '',
+                          })}
                         </td>
                         <td
                           className={asmScheduleListTd(

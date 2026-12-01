@@ -41,7 +41,7 @@ import {
 } from '@/lib/valve/valveAssemblySpec';
 import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
 import { fetchAdminValveMaterialCategories } from '@/lib/valve/useAdminValveMaterialCategories';
-import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
+import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
 import {
   subscribeValveMaterialPrimaryCategories,
   subscribeAllValveMaterialCategories,
@@ -55,8 +55,20 @@ import {
   shouldHideOutboundOnlyStockRow,
   isValveMaterialStockShortage,
   valveMaterialStockAdjustmentNet,
+  valveMaterialStockRowTableDisplay,
   type ValveMaterialStockRow,
 } from '@/lib/valve/valveMaterialStock';
+import { formatValveQuantity, formatValveSignedDelta } from '@/lib/valve/valveQuantityDisplay';
+import {
+  VALVE_MATERIAL_STOCK_COLGROUP,
+  VALVE_MATERIAL_STOCK_COLGROUP_ADMIN,
+  VALVE_RECEIPT_TABLE_TD,
+  VALVE_RECEIPT_TABLE_TH,
+  VALVE_TABLE_CELL_ONE_LINE,
+  VALVE_TABLE_CLASS,
+  VALVE_TABLE_SHELL,
+  VALVE_TABLE_THEAD,
+} from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 import {
   buildPathKeyFromReceipt,
   movementDeltaQuantity,
@@ -997,7 +1009,7 @@ export function ValveMaterialStockPanel({
                   : '조건에 맞는 재고 품목이 없습니다.'}
           </div>
         ) : (
-          <div className="overflow-x-auto -mx-4 sm:mx-0">
+          <div className={`${VALVE_TABLE_SHELL} -mx-4 sm:mx-0`}>
             {forAdmin && selectedStockKeys.size > 0 && (
               <div className="mb-3 flex flex-wrap items-center gap-2 px-4 sm:px-0">
                 <Button
@@ -1028,11 +1040,18 @@ export function ValveMaterialStockPanel({
                   )}
               </div>
             )}
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
-              <thead className="bg-gray-50">
+            <table className={VALVE_TABLE_CLASS}>
+              <colgroup>
+                {(forAdmin ? VALVE_MATERIAL_STOCK_COLGROUP_ADMIN : VALVE_MATERIAL_STOCK_COLGROUP).map(
+                  (pct, i) => (
+                    <col key={i} style={{ width: `${pct}%` }} />
+                  )
+                )}
+              </colgroup>
+              <thead className={VALVE_TABLE_THEAD}>
                 <tr>
                   {forAdmin && (
-                    <th className="px-2 py-3 text-center font-medium text-gray-700 whitespace-nowrap w-8">
+                    <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>
                       <span className="sr-only">선택</span>
                       <input
                         type="checkbox"
@@ -1047,53 +1066,28 @@ export function ValveMaterialStockPanel({
                       />
                     </th>
                   )}
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">No.</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>No.</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>
+                    {VALVE_PRODUCT_COMPOSITION.valveType}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.body}
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.insert}
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.ball}
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.stem}
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.handle}
-                  </th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
-                    {VALVE_ASSEMBLY_LIST_HEADERS.color}
-                  </th>
-                  <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">입고</th>
-                  <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">출고</th>
-                  <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">조정합계</th>
-                  <th className="px-4 py-3 text-right font-medium text-gray-700 whitespace-nowrap">현재고</th>
-                  {forAdmin && (
-                    <th className="px-4 py-3 text-center font-medium text-gray-700 whitespace-nowrap">
-                      관리
-                    </th>
-                  )}
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>부품</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>사양</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>입고</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>출고</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>조정합계</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>현재고</th>
+                  {forAdmin && <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>관리</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {pagedRows.map((row, index) => {
                   const no = visibleRows.length - ((effectivePage - 1) * STOCK_ITEMS_PER_PAGE + index);
                   const adjustmentNet = valveMaterialStockAdjustmentNet(row);
-                  const cols = receiptLabelsToAssemblyColumns(
-                    row.primaryCategory,
-                    row.secondaryCategory,
-                    row.tertiaryCategory,
-                    row.quaternaryCategory
-                  );
+                  const display = valveMaterialStockRowTableDisplay(row);
                   return (
-                    <tr key={row.key} className="hover:bg-gray-50">
+                    <tr key={row.key} className="hover:bg-gray-50/80">
                       {forAdmin && (
-                        <td className="px-2 py-3 text-center">
+                        <td className={`${VALVE_RECEIPT_TABLE_TD} text-center`}>
                           <input
                             type="checkbox"
                             className="h-3.5 w-3.5 rounded border-gray-300"
@@ -1106,37 +1100,33 @@ export function ValveMaterialStockPanel({
                           />
                         </td>
                       )}
-                      <td className="px-4 py-3 text-gray-900 tabular-nums">{no}</td>
-                      <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
+                      <td className={`${VALVE_RECEIPT_TABLE_TD} text-gray-900 tabular-nums`}>{no}</td>
                       <td
-                        className="px-4 py-3 text-gray-600 max-w-0 truncate whitespace-nowrap"
-                        title={cols.body || undefined}
+                        className={`${VALVE_RECEIPT_TABLE_TD} text-gray-900 ${VALVE_TABLE_CELL_ONE_LINE}`}
+                        title={display.product}
                       >
-                        {cols.body || ''}
+                        {display.product}
                       </td>
                       <td
-                        className="px-4 py-3 text-gray-600 max-w-0 truncate whitespace-nowrap"
-                        title={cols.insert || undefined}
+                        className={`${VALVE_RECEIPT_TABLE_TD} text-gray-700 font-medium ${VALVE_TABLE_CELL_ONE_LINE}`}
+                        title={display.part}
                       >
-                        {cols.insert || ''}
+                        {display.part}
                       </td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.ball || ''}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || ''}</td>
                       <td
-                        className="px-4 py-3 text-gray-600 max-w-0 truncate whitespace-nowrap"
-                        title={cols.handle || undefined}
+                        className={`${VALVE_RECEIPT_TABLE_TD} text-gray-600 ${VALVE_TABLE_CELL_ONE_LINE}`}
+                        title={display.spec}
                       >
-                        {cols.handle || ''}
+                        {display.spec}
                       </td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || ''}</td>
-                      <td className="px-4 py-3 text-right text-gray-900 tabular-nums">
+                      <td className={`${VALVE_RECEIPT_TABLE_TD} text-right text-gray-900 tabular-nums`}>
                         {row.inboundTotal.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-right text-gray-900 tabular-nums">
+                      <td className={`${VALVE_RECEIPT_TABLE_TD} text-right text-gray-900 tabular-nums`}>
                         {row.outboundTotal.toLocaleString()}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right tabular-nums ${
+                        className={`${VALVE_RECEIPT_TABLE_TD} text-right tabular-nums ${
                           adjustmentNet > 0
                             ? 'text-blue-700'
                             : adjustmentNet < 0
@@ -1144,21 +1134,17 @@ export function ValveMaterialStockPanel({
                               : 'text-gray-500'
                         }`}
                       >
-                        {adjustmentNet === 0
-                          ? '0'
-                          : adjustmentNet > 0
-                            ? `+${adjustmentNet.toLocaleString()}`
-                            : adjustmentNet.toLocaleString()}
+                        {formatValveSignedDelta(adjustmentNet)}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-medium tabular-nums ${
+                        className={`${VALVE_RECEIPT_TABLE_TD} text-right font-semibold tabular-nums ${
                           row.balance < 0 ? 'text-red-600' : row.balance === 0 ? 'text-gray-500' : 'text-blue-700'
                         }`}
                       >
-                        {row.balance.toLocaleString()}
+                        {formatValveQuantity(row.balance)}
                       </td>
                       {forAdmin && (
-                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                        <td className={`${VALVE_RECEIPT_TABLE_TD} text-center whitespace-nowrap`}>
                           <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
                             <Button
                               type="button"
@@ -1274,7 +1260,7 @@ export function ValveMaterialStockPanel({
                     adjustTarget.tertiaryCategory,
                     adjustTarget.quaternaryCategory
                   ).valveType}{' '}
-                  · 시스템 현재고 {adjustTarget.balance.toLocaleString()}
+                  · 시스템 현재고 {formatValveQuantity(adjustTarget.balance)}
                 </p>
               </div>
               <div className="space-y-4 px-5 py-4">

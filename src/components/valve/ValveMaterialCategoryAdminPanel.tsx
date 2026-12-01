@@ -681,7 +681,7 @@ function CategoryTree({
         <thead className={VALVE_TABLE_THEAD}>
           <tr>
             <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>구성</th>
-            <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>사양·이름</th>
+            <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>사양</th>
             <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>구분</th>
             <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>순서</th>
             <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>관리</th>

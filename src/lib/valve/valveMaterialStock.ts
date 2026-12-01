@@ -201,6 +201,11 @@ export function valveMaterialStockAdjustmentNet(row: ValveMaterialStockRow): num
   return row.balance - (row.inboundTotal - row.outboundTotal);
 }
 
+/** 재고 현황 — 현재고 부족(0 이하, 화면 빨간/회색 표시와 동일) */
+export function isValveMaterialStockShortage(row: Pick<ValveMaterialStockRow, 'balance'>): boolean {
+  return row.balance <= 0;
+}
+
 export function filterValveMaterialStockRows(
   rows: ValveMaterialStockRow[],
   options: ValveMaterialStockFilterOptions

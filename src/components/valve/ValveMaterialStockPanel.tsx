@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
@@ -53,6 +53,7 @@ import {
   parseValveMaterialReceiptDocForStock,
   sortValveMaterialStockRows,
   shouldHideOutboundOnlyStockRow,
+  isValveMaterialStockShortage,
   valveMaterialStockAdjustmentNet,
   type ValveMaterialStockRow,
 } from '@/lib/valve/valveMaterialStock';
@@ -71,6 +72,7 @@ import {
   stockBalanceWritePayloadFromRow,
 } from '@/lib/valve/valveMaterialStockRowMaintenance';
 import { commitValveMaterialReceiptDeletes } from '@/lib/valve/valveMaterialReceiptStockSync';
+import { downloadValveMaterialStockXlsx } from '@/lib/valve/valveMaterialStockExport';
 import { toLocalDateTimeInputValue } from '@/lib/dateInput';
 import { ValveMaterialAdjustHistorySection } from '@/components/valve/ValveMaterialAdjustHistorySection';
 import { ValveCenteredFeedbackStack } from '@/components/valve/ValveCenteredFeedbackBanner';
@@ -104,12 +106,17 @@ type ValveMaterialStockPanelProps = {
   /** 페이지 헤더의 새로고침 버튼과 연결 */
   onBindRefresh?: (refresh: () => Promise<void>) => void;
   onRefreshingChange?: (refreshing: boolean) => void;
+  /** 페이지 헤더 엑셀 다운로드 */
+  onBindExport?: (exportFn: () => void) => void;
+  onCanExportChange?: (canExport: boolean) => void;
 };
 
 export function ValveMaterialStockPanel({
   forAdmin = false,
   onBindRefresh,
   onRefreshingChange,
+  onBindExport,
+  onCanExportChange,
 }: ValveMaterialStockPanelProps) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -122,6 +129,8 @@ export function ValveMaterialStockPanel({
     ...EMPTY_SPEC_FILTER,
   });
   const [listPage, setListPage] = useState(1);
+  /** 기본: 현재고 부족만. 체크 시 검색 조건 내 전체 */
+  const [showAllStock, setShowAllStock] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [adjustTarget, setAdjustTarget] = useState<ValveMaterialStockRow | null>(null);
   const [adjustActualStock, setAdjustActualStock] = useState('');
@@ -662,13 +671,18 @@ export function ValveMaterialStockPanel({
     [assemblyFilter, categories, primarySkipsSecondary]
   );
 
-  const visibleRows = useMemo(() => {
+  const filteredStockRows = useMemo(() => {
     const filtered = filterValveMaterialStockRows(sortedStockRows, stockFilterOptions);
     return filtered.filter(
       (row) =>
         !shouldHideOrphanLeverHandleStockRow(row, filtered) && !shouldHideOutboundOnlyStockRow(row)
     );
   }, [sortedStockRows, stockFilterOptions]);
+
+  const visibleRows = useMemo(() => {
+    if (showAllStock) return filteredStockRows;
+    return filteredStockRows.filter(isValveMaterialStockShortage);
+  }, [filteredStockRows, showAllStock]);
 
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / STOCK_ITEMS_PER_PAGE));
   const effectivePage = Math.min(listPage, totalPages);
@@ -703,7 +717,22 @@ export function ValveMaterialStockPanel({
 
   useEffect(() => {
     setListPage(1);
-  }, [assemblyFilter]);
+  }, [assemblyFilter, showAllStock]);
+
+  const visibleRowsRef = useRef(visibleRows);
+  visibleRowsRef.current = visibleRows;
+
+  const exportStockToExcel = useCallback(() => {
+    downloadValveMaterialStockXlsx(visibleRowsRef.current);
+  }, []);
+
+  useEffect(() => {
+    onBindExport?.(exportStockToExcel);
+  }, [onBindExport, exportStockToExcel]);
+
+  useEffect(() => {
+    onCanExportChange?.(!loading && visibleRows.length > 0);
+  }, [loading, visibleRows.length, onCanExportChange]);
 
   return (
     <div className="space-y-6">
@@ -921,6 +950,22 @@ export function ValveMaterialStockPanel({
               </>
             )}
           </div>
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-gray-100 pt-4">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-gray-800">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              checked={showAllStock}
+              onChange={(e) => setShowAllStock(e.target.checked)}
+            />
+            <span className="font-medium">전체 재고 보기</span>
+          </label>
+          <span className="text-xs text-gray-500">
+            {showAllStock
+              ? '검색 조건에 맞는 전체 품목을 표시합니다.'
+              : '현재고 0 이하(부족) 품목만 표시합니다. 체크하면 전체를 볼 수 있습니다.'}
+          </span>
+        </div>
       </section>
 
       <section
@@ -945,7 +990,11 @@ export function ValveMaterialStockPanel({
           <div className="py-12 text-center text-gray-500">
             {sortedStockRows.length === 0
               ? '표시할 재고가 없습니다. 입출고 등록 후에도 비어 있으면 집계 동기화 스크립트가 필요할 수 있습니다.'
-              : '조건에 맞는 재고 품목이 없습니다.'}
+              : filteredStockRows.length === 0
+                ? '조건에 맞는 재고 품목이 없습니다.'
+                : !showAllStock
+                  ? '현재고가 충분한 품목만 있습니다. 「전체 재고 보기」를 선택하면 전체 목록을 볼 수 있습니다.'
+                  : '조건에 맞는 재고 품목이 없습니다.'}
           </div>
         ) : (
           <div className="overflow-x-auto -mx-4 sm:mx-0">

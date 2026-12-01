@@ -44,12 +44,45 @@ import {
   VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP,
 } from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 import { VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
+import {
+  downloadValveAssemblyCompletionListXlsx,
+  downloadValveAssemblyPlanListXlsx,
+} from '@/lib/valve/valveAssemblyScheduleStatusExport';
 
 type ValveAssemblyScheduleStatusPanelProps = {
   forAdmin?: boolean;
   onBindRefresh?: (refresh: () => Promise<void>) => void;
   onRefreshingChange?: (refreshing: boolean) => void;
 };
+
+function SectionExcelDownloadButton({
+  disabled,
+  onClick,
+}: {
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="h-9 shrink-0 gap-2 whitespace-nowrap"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M4 4h16v4H4m4 4h8m-8 4h5m-1 4l-3-3h6l-3 3z"
+        />
+      </svg>
+      엑셀 다운로드
+    </Button>
+  );
+}
 
 function categoryLabel(items: ValveMaterialCategory[], id: string | null | undefined): string {
   if (!id) return '';
@@ -243,6 +276,51 @@ export function ValveAssemblyScheduleStatusPanel({
     () => filteredCompletions.filter((c) => filteredScheduleIds.has(c.assemblyScheduleId)),
     [filteredCompletions, filteredScheduleIds]
   );
+
+  const exportContextRef = useRef({
+    filteredSchedules,
+    lineFilteredCompletions,
+    scheduleById,
+    listLineTab,
+    completionFilterFrom,
+    completionFilterTo,
+    primaryCategories,
+    allCategories,
+  });
+  exportContextRef.current = {
+    filteredSchedules,
+    lineFilteredCompletions,
+    scheduleById,
+    listLineTab,
+    completionFilterFrom,
+    completionFilterTo,
+    primaryCategories,
+    allCategories,
+  };
+
+  const exportPlanListToExcel = useCallback(() => {
+    const ctx = exportContextRef.current;
+    downloadValveAssemblyPlanListXlsx(ctx.filteredSchedules, {
+      lineTabLabel: assemblyScheduleLineListTabLabel(ctx.listLineTab),
+      primaryCategories: ctx.primaryCategories,
+      allCategories: ctx.allCategories,
+    });
+  }, []);
+
+  const exportCompletionListToExcel = useCallback(() => {
+    const ctx = exportContextRef.current;
+    downloadValveAssemblyCompletionListXlsx(
+      ctx.lineFilteredCompletions,
+      ctx.scheduleById,
+      {
+        lineTabLabel: assemblyScheduleLineListTabLabel(ctx.listLineTab),
+        completionFilterFrom: ctx.completionFilterFrom,
+        completionFilterTo: ctx.completionFilterTo,
+        primaryCategories: ctx.primaryCategories,
+        allCategories: ctx.allCategories,
+      }
+    );
+  }, []);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -463,10 +541,16 @@ export function ValveAssemblyScheduleStatusPanel({
       )}
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-4 py-3 sm:px-6">
-          <ListSectionTitle
-            title="조립 계획 목록"
-            count={listReady && !listError ? filteredSchedules.length : undefined}
-          />
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <ListSectionTitle
+              title="조립 계획 목록"
+              count={listReady && !listError ? filteredSchedules.length : undefined}
+            />
+            <SectionExcelDownloadButton
+              disabled={!listReady || Boolean(listError) || filteredSchedules.length === 0}
+              onClick={exportPlanListToExcel}
+            />
+          </div>
           {listError && (
             <p className="mt-2 text-sm text-red-600" role="alert">
               {listError}
@@ -692,6 +776,12 @@ export function ValveAssemblyScheduleStatusPanel({
               >
                 기간 초기화
               </Button>
+              <SectionExcelDownloadButton
+                disabled={
+                  !completionsReady || Boolean(completionsError) || lineFilteredCompletions.length === 0
+                }
+                onClick={exportCompletionListToExcel}
+              />
             </div>
           </div>
           {completionsError && (

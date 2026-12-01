@@ -77,7 +77,7 @@ export function parseValveMaterialReceiptSourceRow(
     secondaryCategoryId: String(data.secondaryCategoryId ?? '').trim(),
     tertiaryCategoryId: String(data.tertiaryCategoryId ?? '').trim(),
     quaternaryCategoryId: String(data.quaternaryCategoryId ?? '').trim(),
-    primaryCategory: String(data.primaryCategory ?? '').trim() || '—',
+    primaryCategory: String(data.primaryCategory ?? '').trim(),
     secondaryCategory: String(data.secondaryCategory ?? '').trim(),
     tertiaryCategory: String(data.tertiaryCategory ?? '').trim(),
     quaternaryCategory: String(data.quaternaryCategory ?? '').trim(),
@@ -133,6 +133,34 @@ function receiptRowAssemblyColumns(row: ValveMaterialReceiptSourceRow): Category
     row.tertiaryCategory,
     row.quaternaryCategory
   );
+}
+
+/** 입·출고 내역 memo — 수기 등록 시 제품 코드, 조립 출고는 괄호 안 코드 */
+export function receiptProductCodeLabel(memo: string): string {
+  const m = memo.trim();
+  const match = /^조립 일정 출고 \((.+)\)\s*$/.exec(m);
+  if (match) return match[1].trim();
+  return m;
+}
+
+/** 내역 삭제 시 실제 전표 id (조립 출고 묶음은 배치 전체) */
+export function receiptDeleteIdsForDisplayRow(
+  row: ValveMaterialReceiptDisplayRow,
+  outboundSourceRows: ValveMaterialReceiptSourceRow[],
+  assemblyOutboundBatchSize: Map<string, number>
+): string[] {
+  const asmId = row.assemblyScheduleId.trim();
+  const asmBatchCount = asmId ? assemblyOutboundBatchSize.get(asmId) ?? 0 : 0;
+  if (asmId && asmBatchCount > 1) {
+    return [
+      ...new Set(
+        outboundSourceRows
+          .filter((r) => r.assemblyScheduleId.trim() === asmId)
+          .map((r) => r.id)
+      ),
+    ];
+  }
+  return row.sourceIds;
 }
 
 export type ValveMaterialReceiptDisplayRow = {
@@ -244,8 +272,7 @@ export function scheduleToAssemblyDisplayColumns(
   categories: ValveMaterialCategory[]
 ): CategoryAssemblyColumns {
   const primaryLabel =
-    (categories.find((c) => c.id === schedule.primaryCategoryId)?.label ?? schedule.valveModel.trim()) ||
-    '—';
+    categories.find((c) => c.id === schedule.primaryCategoryId)?.label ?? schedule.valveModel.trim() ?? '';
   return categoryAssemblyFormDisplayColumns(
     {
       primaryCategoryId: schedule.primaryCategoryId,

@@ -40,6 +40,7 @@ import {
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
 import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
+import { fetchAdminValveMaterialCategories } from '@/lib/valve/useAdminValveMaterialCategories';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import {
   subscribeValveMaterialPrimaryCategories,
@@ -133,6 +134,8 @@ export function ValveMaterialStockPanel({
   const [editStockSaving, setEditStockSaving] = useState(false);
   const [editStockError, setEditStockError] = useState('');
   const [deletingStockKey, setDeletingStockKey] = useState<string | null>(null);
+  const [bulkStockDeleting, setBulkStockDeleting] = useState(false);
+  const [selectedStockKeys, setSelectedStockKeys] = useState<Set<string>>(() => new Set());
   const [stockFeedback, setStockFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -287,6 +290,54 @@ export function ValveMaterialStockPanel({
     }
   };
 
+  const deleteStockRowOnServer = async (row: ValveMaterialStockRow): Promise<number> => {
+    const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocIdForStockRow(row));
+    const receiptSnap = await getDocs(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
+    const matching = receiptSnap.docs.filter((d) =>
+      receiptDocMatchesStockRow(d.data() as Record<string, unknown>, row)
+    );
+
+    if (matching.length === 0) {
+      const batch = writeBatch(db);
+      batch.delete(balanceRef);
+      await batch.commit();
+    } else {
+      const receiptIds = matching.map((d) => d.id);
+      const CHUNK = 400;
+      for (let i = 0; i < receiptIds.length; i += CHUNK) {
+        await commitValveMaterialReceiptDeletes(db, receiptIds.slice(i, i + CHUNK));
+      }
+      const batch = writeBatch(db);
+      batch.delete(balanceRef);
+      await batch.commit();
+    }
+    return matching.length;
+  };
+
+  const toggleStockRowSelected = (key: string, checked: boolean) => {
+    setSelectedStockKeys((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+
+  const toggleSelectAllStockOnPage = (checked: boolean) => {
+    setSelectedStockKeys((prev) => {
+      const next = new Set(prev);
+      for (const row of pagedRows) {
+        if (checked) next.add(row.key);
+        else next.delete(row.key);
+      }
+      return next;
+    });
+  };
+
+  const selectAllFilteredStockRows = () => {
+    setSelectedStockKeys(new Set(visibleRows.map((r) => r.key)));
+  };
+
   const handleDeleteStockRow = async (row: ValveMaterialStockRow) => {
     if (
       !window.confirm(
@@ -299,31 +350,17 @@ export function ValveMaterialStockPanel({
     setDeletingStockKey(row.key);
     try {
       await ensureFirebaseAuthForAdmin();
-      const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocIdForStockRow(row));
-      const receiptSnap = await getDocs(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
-      const matching = receiptSnap.docs.filter((d) =>
-        receiptDocMatchesStockRow(d.data() as Record<string, unknown>, row)
-      );
-
-      if (matching.length === 0) {
-        const batch = writeBatch(db);
-        batch.delete(balanceRef);
-        await batch.commit();
-      } else {
-        const receiptIds = matching.map((d) => d.id);
-        const CHUNK = 400;
-        for (let i = 0; i < receiptIds.length; i += CHUNK) {
-          await commitValveMaterialReceiptDeletes(db, receiptIds.slice(i, i + CHUNK));
-        }
-        const batch = writeBatch(db);
-        batch.delete(balanceRef);
-        await batch.commit();
-      }
-
+      const receiptCount = await deleteStockRowOnServer(row);
+      setSelectedStockKeys((prev) => {
+        if (!prev.has(row.key)) return prev;
+        const next = new Set(prev);
+        next.delete(row.key);
+        return next;
+      });
       setStockFeedback({
         type: 'success',
         text: `품목 재고를 삭제했습니다. 자재 입출고 내역에도 반영됩니다.${
-          matching.length > 0 ? ` (내역 ${matching.length}건)` : ''
+          receiptCount > 0 ? ` (내역 ${receiptCount}건)` : ''
         }`,
       });
       await refreshStockRef.current?.();
@@ -335,6 +372,48 @@ export function ValveMaterialStockPanel({
       });
     } finally {
       setDeletingStockKey(null);
+    }
+  };
+
+  const handleBulkDeleteStockRows = async () => {
+    if (selectedStockKeys.size === 0) return;
+    const keys = [...selectedStockKeys];
+    if (
+      !window.confirm(
+        `선택한 재고 품목 ${keys.length}건의 집계와 연결된 입·출고·조정 내역이 모두 삭제됩니다. 계속하시겠습니까?`
+      )
+    ) {
+      return;
+    }
+    setStockFeedback(null);
+    setBulkStockDeleting(true);
+    try {
+      await ensureFirebaseAuthForAdmin();
+      let deleted = 0;
+      let totalReceipts = 0;
+      for (const key of keys) {
+        const row = visibleRows.find((r) => r.key === key);
+        if (!row) continue;
+        const receiptCount = await deleteStockRowOnServer(row);
+        deleted += 1;
+        totalReceipts += receiptCount;
+      }
+      setSelectedStockKeys(new Set());
+      setStockFeedback({
+        type: 'success',
+        text: `선택한 재고 품목 ${deleted}건을 삭제했습니다.${
+          totalReceipts > 0 ? ` (연결 내역 ${totalReceipts}건)` : ''
+        }`,
+      });
+      await refreshStockRef.current?.();
+    } catch (e) {
+      console.error('재고 일괄 삭제 오류:', e);
+      setStockFeedback({
+        type: 'error',
+        text: '삭제에 실패했습니다. Firestore 규칙을 확인해 주세요.',
+      });
+    } finally {
+      setBulkStockDeleting(false);
     }
   };
 
@@ -517,6 +596,18 @@ export function ValveMaterialStockPanel({
 
       if (cancelled) return;
 
+      if (forAdmin) {
+        try {
+          const items = await fetchAdminValveMaterialCategories();
+          if (!cancelled && items.length > 0) {
+            setCategories(items);
+            setPrimaryCategories(items.filter((c) => c.active && c.level === 1));
+          }
+        } catch (e) {
+          console.error('카테고리 API 조회 오류:', e);
+        }
+      }
+
       unsubAllCats = subscribeAllValveMaterialCategories(setCategories);
       unsubPrimary = subscribeValveMaterialPrimaryCategories(setPrimaryCategories);
 
@@ -586,6 +677,23 @@ export function ValveMaterialStockPanel({
     const start = (effectivePage - 1) * STOCK_ITEMS_PER_PAGE;
     return visibleRows.slice(start, start + STOCK_ITEMS_PER_PAGE);
   }, [visibleRows, effectivePage]);
+
+  const pagedStockAllSelected =
+    forAdmin && pagedRows.length > 0 && pagedRows.every((r) => selectedStockKeys.has(r.key));
+  const pagedStockSomeSelected =
+    forAdmin && pagedRows.some((r) => selectedStockKeys.has(r.key)) && !pagedStockAllSelected;
+
+  useEffect(() => {
+    const valid = new Set(visibleRows.map((r) => r.key));
+    setSelectedStockKeys((prev) => {
+      const next = new Set([...prev].filter((k) => valid.has(k)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [visibleRows]);
+
+  useEffect(() => {
+    setSelectedStockKeys(new Set());
+  }, [effectivePage, assemblyFilter]);
 
   useEffect(() => {
     if (listPage > totalPages) {
@@ -841,9 +949,55 @@ export function ValveMaterialStockPanel({
           </div>
         ) : (
           <div className="overflow-x-auto -mx-4 sm:mx-0">
+            {forAdmin && selectedStockKeys.size > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-2 px-4 sm:px-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-red-600 border-red-200 hover:bg-red-50"
+                  disabled={
+                    bulkStockDeleting || Boolean(deletingStockKey) || editStockSaving || adjustSaving
+                  }
+                  onClick={() => void handleBulkDeleteStockRows()}
+                >
+                  {bulkStockDeleting ? '삭제 중…' : `선택 삭제 (${selectedStockKeys.size}건)`}
+                </Button>
+                {visibleRows.length > pagedRows.length &&
+                  selectedStockKeys.size < visibleRows.length && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        bulkStockDeleting || Boolean(deletingStockKey) || editStockSaving || adjustSaving
+                      }
+                      onClick={selectAllFilteredStockRows}
+                    >
+                      조회 결과 전체 선택 ({visibleRows.length}건)
+                    </Button>
+                  )}
+              </div>
+            )}
             <table className="min-w-full divide-y divide-gray-200 text-sm">
               <thead className="bg-gray-50">
                 <tr>
+                  {forAdmin && (
+                    <th className="px-2 py-3 text-center font-medium text-gray-700 whitespace-nowrap w-8">
+                      <span className="sr-only">선택</span>
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 rounded border-gray-300"
+                        checked={pagedStockAllSelected}
+                        disabled={bulkStockDeleting || pagedRows.length === 0}
+                        ref={(el) => {
+                          if (el) el.indeterminate = pagedStockSomeSelected;
+                        }}
+                        onChange={(e) => toggleSelectAllStockOnPage(e.target.checked)}
+                        aria-label="현재 페이지 전체 선택"
+                      />
+                    </th>
+                  )}
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">No.</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-700 whitespace-nowrap">
                     {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
@@ -889,14 +1043,43 @@ export function ValveMaterialStockPanel({
                   );
                   return (
                     <tr key={row.key} className="hover:bg-gray-50">
+                      {forAdmin && (
+                        <td className="px-2 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 rounded border-gray-300"
+                            checked={selectedStockKeys.has(row.key)}
+                            disabled={
+                              bulkStockDeleting || deletingStockKey === row.key || editStockSaving || adjustSaving
+                            }
+                            onChange={(e) => toggleStockRowSelected(row.key, e.target.checked)}
+                            aria-label={`${no}번 재고 품목 선택`}
+                          />
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-gray-900 tabular-nums">{no}</td>
                       <td className="px-4 py-3 text-gray-900 whitespace-nowrap">{cols.valveType}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.body || '—'}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.insert || '—'}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.ball || '—'}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || '—'}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.handle || '—'}</td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || '—'}</td>
+                      <td
+                        className="px-4 py-3 text-gray-600 max-w-0 truncate whitespace-nowrap"
+                        title={cols.body || undefined}
+                      >
+                        {cols.body || ''}
+                      </td>
+                      <td
+                        className="px-4 py-3 text-gray-600 max-w-0 truncate whitespace-nowrap"
+                        title={cols.insert || undefined}
+                      >
+                        {cols.insert || ''}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.ball || ''}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.stem || ''}</td>
+                      <td
+                        className="px-4 py-3 text-gray-600 max-w-0 truncate whitespace-nowrap"
+                        title={cols.handle || undefined}
+                      >
+                        {cols.handle || ''}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{cols.color || ''}</td>
                       <td className="px-4 py-3 text-right text-gray-900 tabular-nums">
                         {row.inboundTotal.toLocaleString()}
                       </td>
@@ -933,7 +1116,9 @@ export function ValveMaterialStockPanel({
                               variant="outline"
                               size="sm"
                               className="h-7 px-1.5 text-[11px] min-w-0"
-                              disabled={deletingStockKey === row.key || editStockSaving}
+                              disabled={
+                                bulkStockDeleting || deletingStockKey === row.key || editStockSaving
+                              }
                               onClick={() => openAdjustModal(row)}
                             >
                               조정
@@ -943,7 +1128,9 @@ export function ValveMaterialStockPanel({
                               variant="outline"
                               size="sm"
                               className="h-7 px-1.5 text-[11px] min-w-0"
-                              disabled={deletingStockKey === row.key || editStockSaving || adjustSaving}
+                              disabled={
+                                bulkStockDeleting || deletingStockKey === row.key || editStockSaving || adjustSaving
+                              }
                               onClick={() => openEditStockModal(row)}
                             >
                               수정
@@ -953,7 +1140,12 @@ export function ValveMaterialStockPanel({
                               variant="outline"
                               size="sm"
                               className="h-7 px-1.5 text-[11px] min-w-0 text-red-600 border-red-200 hover:bg-red-50"
-                              disabled={deletingStockKey === row.key || editStockSaving || adjustSaving}
+                              disabled={
+                                bulkStockDeleting ||
+                                (deletingStockKey != null && deletingStockKey !== row.key) ||
+                                editStockSaving ||
+                                adjustSaving
+                              }
                               onClick={() => void handleDeleteStockRow(row)}
                             >
                               {deletingStockKey === row.key ? '…' : '삭제'}

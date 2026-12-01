@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ensureFirebaseAuthForAdmin,
   ensureFirebaseAuthForPublicFirestore,
@@ -22,8 +22,14 @@ import {
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
   assemblyScheduleIdsWithOverlappingPlannedDates,
+  assemblyScheduleLineListTabLabel,
+  filterAssemblySchedulesByLineTab,
+  VALVE_ASSEMBLY_LINE_1,
+  VALVE_ASSEMBLY_LINE_2,
+  VALVE_ASSEMBLY_LINE_3,
   VALVE_ASSEMBLY_REASON_LABELS,
   VALVE_ASSEMBLY_STATUS_CANCELLED,
+  type AssemblyScheduleLineListTab,
   type ValveAssemblySchedule,
 } from '@/lib/valve/valveAssemblySchedule';
 import {
@@ -62,15 +68,14 @@ function formatCreatedAt(ms: number): string {
   });
 }
 
-function formatCreatedAtCompact(ms: number): string {
+/** 등록일(날짜만) — 조립 계획 목록 */
+function formatCreatedDateCompact(ms: number): string {
   if (!ms) return '';
   const d = new Date(ms);
   const yy = String(d.getFullYear()).slice(-2);
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
-  const h = String(d.getHours()).padStart(2, '0');
-  const m = String(d.getMinutes()).padStart(2, '0');
-  return `${yy}.${mm}.${dd} ${h}:${m}`;
+  return `${yy}.${mm}.${dd}`;
 }
 
 function todayYmd(): string {
@@ -79,7 +84,7 @@ function todayYmd(): string {
 
 function formatPlanDateCompact(ymd: string): string {
   const s = ymd.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s || '—';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s || '';
   return `${s.slice(2, 4)}.${s.slice(5, 7)}.${s.slice(8, 10)}`;
 }
 
@@ -134,13 +139,20 @@ function ListSectionTitle({ title, count, countSuffix }: { title: string; count?
   );
 }
 
+const ASSEMBLY_SCHEDULE_LINE_LIST_TABS: AssemblyScheduleLineListTab[] = [
+  'all',
+  VALVE_ASSEMBLY_LINE_1,
+  VALVE_ASSEMBLY_LINE_2,
+  VALVE_ASSEMBLY_LINE_3,
+];
+
 function legacySpecLabel(items: ValveMaterialCategory[], row: ValveAssemblySchedule): string {
   const parts = [
     categoryLabel(items, row.secondaryCategoryId),
     categoryLabel(items, row.tertiaryCategoryId),
     categoryLabel(items, row.quaternaryCategoryId),
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(' / ') : '—';
+  return parts.length > 0 ? parts.join(' / ') : '';
 }
 
 export function ValveAssemblyScheduleStatusPanel({
@@ -163,15 +175,20 @@ export function ValveAssemblyScheduleStatusPanel({
   const [memoPreview, setMemoPreview] = useState<string | null>(null);
   const [completionFilterFrom, setCompletionFilterFrom] = useState('');
   const [completionFilterTo, setCompletionFilterTo] = useState('');
-  const [completeTarget, setCompleteTarget] = useState<ValveAssemblySchedule | null>(null);
+  const [completeTargetId, setCompleteTargetId] = useState<string | null>(null);
+  const completeTargetSnapshotRef = useRef<ValveAssemblySchedule | null>(null);
   const [completeForm, setCompleteForm] = useState({ quantity: '', completedOn: todayYmd(), memo: '' });
   const [completeSaving, setCompleteSaving] = useState(false);
   const [completeError, setCompleteError] = useState('');
+  const [listLineTab, setListLineTab] = useState<AssemblyScheduleLineListTab>('all');
 
   const primarySortKey = useMemo(() => {
     const order = new Map(primaryCategories.map((c, i) => [c.id, c.sortOrder ?? i]));
     return (id: string) => order.get(id) ?? 9999;
   }, [primaryCategories]);
+
+  const primarySortKeyRef = useRef(primarySortKey);
+  primarySortKeyRef.current = primarySortKey;
 
   const overlappingPlannedDateIds = useMemo(
     () => assemblyScheduleIdsWithOverlappingPlannedDates(schedules),
@@ -184,6 +201,48 @@ export function ValveAssemblyScheduleStatusPanel({
   );
 
   const scheduleById = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
+
+  const completeTarget = useMemo(() => {
+    if (!completeTargetId) return null;
+    const live = scheduleById.get(completeTargetId);
+    if (live) {
+      completeTargetSnapshotRef.current = live;
+      return live;
+    }
+    return completeTargetSnapshotRef.current?.id === completeTargetId
+      ? completeTargetSnapshotRef.current
+      : null;
+  }, [completeTargetId, scheduleById]);
+
+  const closeCompleteModal = useCallback(() => {
+    if (completeSaving) return;
+    setCompleteTargetId(null);
+    completeTargetSnapshotRef.current = null;
+    setCompleteError('');
+  }, [completeSaving]);
+
+  const filteredSchedules = useMemo(
+    () => filterAssemblySchedulesByLineTab(schedules, listLineTab),
+    [schedules, listLineTab]
+  );
+
+  const lineTabCounts = useMemo(() => {
+    const counts = {} as Record<AssemblyScheduleLineListTab, number>;
+    for (const tab of ASSEMBLY_SCHEDULE_LINE_LIST_TABS) {
+      counts[tab] = filterAssemblySchedulesByLineTab(schedules, tab).length;
+    }
+    return counts;
+  }, [schedules]);
+
+  const filteredScheduleIds = useMemo(
+    () => new Set(filteredSchedules.map((s) => s.id)),
+    [filteredSchedules]
+  );
+
+  const lineFilteredCompletions = useMemo(
+    () => filteredCompletions.filter((c) => filteredScheduleIds.has(c.assemblyScheduleId)),
+    [filteredCompletions, filteredScheduleIds]
+  );
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -273,8 +332,12 @@ export function ValveAssemblyScheduleStatusPanel({
       );
     };
 
-    return subscribeAllValveAssemblySchedules(primarySortKey, onData, onError);
-  }, [subscriptionEpoch, forAdmin, primarySortKey, firebaseAuthReady]);
+    return subscribeAllValveAssemblySchedules(
+      (id) => primarySortKeyRef.current(id),
+      onData,
+      onError
+    );
+  }, [subscriptionEpoch, forAdmin, firebaseAuthReady]);
 
   const loadCompletions = useCallback(async () => {
     setCompletionsReady(false);
@@ -298,7 +361,8 @@ export function ValveAssemblyScheduleStatusPanel({
 
   const openCompleteModal = (row: ValveAssemblySchedule) => {
     setCompleteError('');
-    setCompleteTarget(row);
+    completeTargetSnapshotRef.current = row;
+    setCompleteTargetId(row.id);
     const remaining = assemblyScheduleRemainingQuantity(row);
     setCompleteForm({
       quantity: remaining > 0 ? String(remaining) : '',
@@ -340,7 +404,7 @@ export function ValveAssemblyScheduleStatusPanel({
         setCompleteError(data?.message?.trim() || '조립 완료 등록에 실패했습니다.');
         return;
       }
-      setCompleteTarget(null);
+      closeCompleteModal();
       void loadCompletions();
     } catch (e) {
       console.error(e);
@@ -363,11 +427,45 @@ export function ValveAssemblyScheduleStatusPanel({
       {!forAdmin && (
         <p className="text-sm text-gray-600">완료 수량 등록은 관리자만 할 수 있습니다. 목록은 동일하게 조회됩니다.</p>
       )}
+      {listReady && !listError && schedules.length > 0 && (
+        <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm px-4 py-3 sm:px-6">
+          <nav
+            className="flex flex-wrap gap-1 border-b border-gray-200 -mx-1 px-1"
+            aria-label="조립 라인별 현황"
+          >
+            {ASSEMBLY_SCHEDULE_LINE_LIST_TABS.map((tab) => {
+              const selected = listLineTab === tab;
+              const count = lineTabCounts[tab];
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setListLineTab(tab)}
+                  className={[
+                    '-mb-px px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap border-b-2',
+                    selected
+                      ? 'border-blue-600 text-blue-700'
+                      : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300',
+                  ].join(' ')}
+                >
+                  {assemblyScheduleLineListTabLabel(tab)}
+                  <span className="ml-1 font-medium tabular-nums text-xs sm:text-sm">({count})</span>
+                </button>
+              );
+            })}
+          </nav>
+          {listLineTab !== 'all' && (
+            <p className="mt-2 text-xs text-gray-600">
+              {assemblyScheduleLineListTabLabel(listLineTab)} 기준으로 조립 계획·완료 목록을 표시합니다.
+            </p>
+          )}
+        </div>
+      )}
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-4 py-3 sm:px-6">
           <ListSectionTitle
             title="조립 계획 목록"
-            count={listReady && !listError ? schedules.length : undefined}
+            count={listReady && !listError ? filteredSchedules.length : undefined}
           />
           {listError && (
             <p className="mt-2 text-sm text-red-600" role="alert">
@@ -380,9 +478,15 @@ export function ValveAssemblyScheduleStatusPanel({
           <p className="p-8 text-center text-gray-600">목록을 불러오는 중…</p>
         ) : schedules.length === 0 ? (
           <p className="p-8 text-center text-gray-500">등록된 조립 일정이 없습니다.</p>
+        ) : filteredSchedules.length === 0 ? (
+          <p className="p-8 text-center text-gray-500">
+            {listLineTab === 'all'
+              ? '표시할 조립 계획이 없습니다.'
+              : `${assemblyScheduleLineListTabLabel(listLineTab)}에 등록된 조립 계획이 없습니다.`}
+          </p>
         ) : (
-          <div className="min-w-0">
-            <table className="w-full table-fixed divide-y divide-gray-200">
+          <div className="min-w-0 overflow-x-auto">
+            <table className="w-full min-w-[1100px] table-fixed divide-y divide-gray-200">
               <colgroup>
                 {VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP.map((pct, i) => (
                   <col key={i} style={{ width: `${pct}%` }} />
@@ -391,7 +495,7 @@ export function ValveAssemblyScheduleStatusPanel({
               <thead className="bg-gray-50">
                 <tr>
                   <th className={asmScheduleStatusListTh('no')}>No.</th>
-                  <th className={asmScheduleStatusListTh('registered')}>등록일시</th>
+                  <th className={asmScheduleStatusListTh('registered')}>등록일</th>
                   <th className={asmScheduleStatusListTh('reason')}>목적</th>
                   <th className={asmScheduleStatusListTh('customer')}>고객사</th>
                   <th className={asmScheduleStatusListTh('code')}>제품 코드</th>
@@ -414,7 +518,7 @@ export function ValveAssemblyScheduleStatusPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {schedules.map((row, index) => {
+                {filteredSchedules.map((row, index) => {
                   const completed = assemblyScheduleCompletedQuantity(row);
                   const remaining = assemblyScheduleRemainingQuantity(row);
                   const canComplete =
@@ -425,10 +529,10 @@ export function ValveAssemblyScheduleStatusPanel({
                   <tr key={row.id} className="hover:bg-gray-50/80">
                     <td className={asmScheduleStatusListTd('no', 'text-gray-900')}>{index + 1}</td>
                     <td
-                      className={asmScheduleStatusListTd('registered', 'text-gray-700')}
-                      title={formatCreatedAt(row.createdAtMs)}
+                      className={asmScheduleStatusListTd('registered', 'text-gray-700 tabular-nums')}
+                      title={row.createdAtMs ? formatCreatedAt(row.createdAtMs) : undefined}
                     >
-                      {formatCreatedAtCompact(row.createdAtMs)}
+                      {formatCreatedDateCompact(row.createdAtMs)}
                     </td>
                     <td className={asmScheduleStatusListTd('reason')}>
                       {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
@@ -531,12 +635,15 @@ export function ValveAssemblyScheduleStatusPanel({
                           variant="outline"
                           size="sm"
                           className="h-8 min-w-0 px-2 text-xs sm:text-sm"
-                          onClick={() => openCompleteModal(row)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openCompleteModal(row);
+                          }}
                         >
                           완료
                         </Button>
                       ) : (
-                        <span className="text-gray-300">—</span>
+                        null
                       )}
                     </td>
                   </tr>
@@ -553,10 +660,13 @@ export function ValveAssemblyScheduleStatusPanel({
           <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
             <ListSectionTitle
               title="조립 완료 목록"
-              count={completionsReady && !completionsError ? filteredCompletions.length : undefined}
-              countSuffix={
-                completionFilterFrom || completionFilterTo ? '(기간 필터)' : undefined
-              }
+              count={completionsReady && !completionsError ? lineFilteredCompletions.length : undefined}
+              countSuffix={[
+                listLineTab !== 'all' ? assemblyScheduleLineListTabLabel(listLineTab) : null,
+                completionFilterFrom || completionFilterTo ? '기간 필터' : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || undefined}
             />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <ValveInlineDateFilter
@@ -593,15 +703,19 @@ export function ValveAssemblyScheduleStatusPanel({
 
         {!completionsReady ? (
           <p className="p-8 text-center text-gray-600">완료 목록을 불러오는 중…</p>
-        ) : filteredCompletions.length === 0 ? (
+        ) : lineFilteredCompletions.length === 0 ? (
           <p className="p-8 text-center text-gray-500">
             {completionFilterFrom || completionFilterTo
-              ? '선택한 기간에 해당하는 조립 완료 내역이 없습니다.'
-              : '조립 완료 내역이 없습니다.'}
+              ? listLineTab !== 'all'
+                ? `선택한 기간·${assemblyScheduleLineListTabLabel(listLineTab)}에 해당하는 조립 완료 내역이 없습니다.`
+                : '선택한 기간에 해당하는 조립 완료 내역이 없습니다.'
+              : listLineTab !== 'all'
+                ? `${assemblyScheduleLineListTabLabel(listLineTab)} 조립 완료 내역이 없습니다.`
+                : '조립 완료 내역이 없습니다.'}
           </p>
         ) : (
-          <div className="min-w-0">
-            <table className="w-full table-fixed divide-y divide-gray-200">
+          <div className="min-w-0 overflow-x-auto">
+            <table className="w-full min-w-[1100px] table-fixed divide-y divide-gray-200">
               <colgroup>
                 {VALVE_ASSEMBLY_COMPLETION_LIST_COLGROUP.map((pct, i) => (
                   <col key={i} style={{ width: `${pct}%` }} />
@@ -610,7 +724,7 @@ export function ValveAssemblyScheduleStatusPanel({
               <thead className="bg-gray-50">
                 <tr>
                   <th className={asmScheduleStatusListTh('no')}>No.</th>
-                  <th className={asmScheduleStatusListTh('registered')}>등록일시</th>
+                  <th className={asmScheduleStatusListTh('registered')}>완료 등록일</th>
                   <th className={asmScheduleStatusListTh('reason')}>목적</th>
                   <th className={asmScheduleStatusListTh('customer')}>고객사</th>
                   <th className={asmScheduleStatusListTh('code')}>제품 코드</th>
@@ -621,7 +735,7 @@ export function ValveAssemblyScheduleStatusPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredCompletions.map((row, index) => {
+                {lineFilteredCompletions.map((row, index) => {
                   const schedule = scheduleById.get(row.assemblyScheduleId);
                   const planQty = completionRowPlannedQuantity(row, schedule);
                   const completedQty = completionRowCompletedQuantity(row, schedule);
@@ -630,16 +744,20 @@ export function ValveAssemblyScheduleStatusPanel({
                   <tr key={row.id} className="hover:bg-gray-50/80">
                     <td className={asmScheduleStatusListTd('no', 'text-gray-900')}>{index + 1}</td>
                     <td
-                      className={asmScheduleStatusListTd('registered', 'text-gray-700')}
-                      title={`등록: ${formatCreatedAt(row.createdAtMs)} · 완료일: ${row.completedOn || '—'}`}
+                      className={asmScheduleStatusListTd('registered', 'text-gray-700 tabular-nums')}
+                      title={
+                        row.createdAtMs
+                          ? `시스템 등록: ${formatCreatedAt(row.createdAtMs)}`
+                          : undefined
+                      }
                     >
-                      {formatCreatedAtCompact(row.createdAtMs)}
+                      {row.completedOn ? formatPlanDateCompact(row.completedOn) : ''}
                     </td>
                     <td className={asmScheduleStatusListTd('reason')}>
                       {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
                     </td>
                     <td className={asmScheduleStatusListTd('customer')}>
-                      {row.customerOrderRef || '—'}
+                      {row.customerOrderRef}
                     </td>
                     <td className={asmScheduleStatusListTd('code', 'font-medium text-gray-900')}>
                       {row.valveModel}
@@ -673,7 +791,7 @@ export function ValveAssemblyScheduleStatusPanel({
                           보기
                         </button>
                       ) : (
-                        <span className="text-gray-300">—</span>
+                        null
                       )}
                     </td>
                   </tr>
@@ -685,15 +803,19 @@ export function ValveAssemblyScheduleStatusPanel({
         )}
       </div>
 
-      {completeTarget && (
+      {completeTargetId && completeTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => !completeSaving && setCompleteTarget(null)}
+          onMouseDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            closeCompleteModal();
+          }}
         >
           <div
             className="relative w-full max-w-md rounded-lg bg-white shadow-xl"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="border-b border-gray-200 px-4 py-3">
@@ -742,7 +864,7 @@ export function ValveAssemblyScheduleStatusPanel({
                   variant="secondary"
                   size="sm"
                   disabled={completeSaving}
-                  onClick={() => setCompleteTarget(null)}
+                  onClick={closeCompleteModal}
                 >
                   취소
                 </Button>

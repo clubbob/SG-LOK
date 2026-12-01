@@ -29,7 +29,7 @@ export function stockMetaFromReceiptDoc(data: Record<string, unknown>): ValveMat
     secondaryCategoryId: (data.secondaryCategoryId as string | null) ?? null,
     tertiaryCategoryId: (data.tertiaryCategoryId as string | null) ?? null,
     quaternaryCategoryId: (data.quaternaryCategoryId as string | null) ?? null,
-    primaryCategory: String(data.primaryCategory ?? '').trim() || '—',
+    primaryCategory: String(data.primaryCategory ?? '').trim(),
     secondaryCategory: String(data.secondaryCategory ?? '').trim(),
     tertiaryCategory: String(data.tertiaryCategory ?? '').trim(),
     quaternaryCategory: String(data.quaternaryCategory ?? '').trim(),

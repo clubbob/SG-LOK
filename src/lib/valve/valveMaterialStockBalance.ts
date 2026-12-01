@@ -119,7 +119,7 @@ export function parseValveMaterialStockBalanceDoc(
     secondaryCategoryId: String(data.secondaryCategoryId ?? '').trim(),
     tertiaryCategoryId: String(data.tertiaryCategoryId ?? '').trim(),
     quaternaryCategoryId: String(data.quaternaryCategoryId ?? '').trim(),
-    primaryCategory: primaryCategory || '—',
+    primaryCategory,
     secondaryCategory: String(data.secondaryCategory ?? '').trim(),
     tertiaryCategory: String(data.tertiaryCategory ?? '').trim(),
     quaternaryCategory: String(data.quaternaryCategory ?? '').trim(),

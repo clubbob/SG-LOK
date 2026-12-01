@@ -9,9 +9,22 @@ export const VALVE_CATEGORY_SEED_PRIMARIES = [
 /** 1차만 선택 · 2차 이하 없음 */
 export const VALVE_CATEGORY_PRIMARY_NO_SECONDARY = ['Check Valve', 'Needle Valve'] as const;
 
-export function valveMaterialPrimarySkipsSecondary(primaryLabel: string): boolean {
+export function valveMaterialPrimarySkipsSecondary(
+  primaryLabel: string,
+  options?: { noComposition?: boolean }
+): boolean {
+  if (options?.noComposition) return true;
   return (VALVE_CATEGORY_PRIMARY_NO_SECONDARY as readonly string[]).includes(primaryLabel.trim());
 }
+
+/** 신규 1차 제품 등록 시 자동 생성할 2차(구성) 라벨 — Hex Ball Valve와 동일 */
+export const VALVE_CATEGORY_DEFAULT_SECONDARIES_FOR_NEW_PRIMARY = [
+  'Body',
+  'Insert',
+  'Ball',
+  'Stem',
+  'Handle',
+] as const;
 
 export const VALVE_CATEGORY_SEED_SECONDARY_HEX_BALL = [
   'Body',

@@ -5,6 +5,7 @@ import {
   VALVE_ASSEMBLY_REASON_ORDER,
   VALVE_ASSEMBLY_REASON_STOCK,
   VALVE_ASSEMBLY_STATUS_WAITING,
+  parseValveAssemblyLine,
   type ValveAssemblySchedule,
   type ValveAssemblyScheduleReason,
   type ValveAssemblyScheduleStatus,
@@ -43,6 +44,7 @@ function docToSchedule(id: string, data: Record<string, unknown>): ValveAssembly
     tertiaryCategoryId: optionalId(data.tertiaryCategoryId),
     quaternaryCategoryId: optionalId(data.quaternaryCategoryId),
     quantity: typeof data.quantity === 'number' && Number.isFinite(data.quantity) ? data.quantity : 0,
+    assemblyLine: parseValveAssemblyLine(data.assemblyLine),
     completedQuantity:
       typeof data.completedQuantity === 'number' && Number.isFinite(data.completedQuantity)
         ? Math.max(0, Math.floor(data.completedQuantity))

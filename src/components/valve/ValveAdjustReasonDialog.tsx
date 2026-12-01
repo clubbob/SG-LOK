@@ -57,7 +57,7 @@ type ValveAdjustReasonCellProps = {
 export function ValveAdjustReasonCell({ memo, onOpen, className = '' }: ValveAdjustReasonCellProps) {
   const text = memo.trim();
   if (!text) {
-    return <span className={`block w-full text-center ${className}`}>—</span>;
+    return <span className={`block w-full text-center ${className}`} />;
   }
 
   return (

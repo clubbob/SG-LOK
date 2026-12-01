@@ -21,8 +21,8 @@ import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
 import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
 import { getPaginationPageNumbers } from '@/lib/pagination';
 import {
+  formatReceiptDateTableLabel,
   formatReceiptDateTimeLabel,
-  formatReceiptDateTimeTableLabel,
   toDateTimeLocalInputValue,
   toLocalDateTimeInputValue,
 } from '@/lib/dateInput';
@@ -61,6 +61,7 @@ import {
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
 import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
+import { useAdminValveMaterialCategories } from '@/lib/valve/useAdminValveMaterialCategories';
 import {
   VALVE_ADMIN_FORM_ACTIONS_COL,
   VALVE_ADMIN_FORM_FOOTER_GRID,
@@ -74,8 +75,6 @@ import {
   valveMaterialStockBalanceMetaFields,
 } from '@/lib/valve/valveMaterialStockBalance';
 import {
-  subscribeAllValveMaterialCategories,
-  subscribeValveMaterialPrimaryCategories,
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import {
@@ -85,7 +84,9 @@ import {
   sortValveMaterialReceiptSourceRowsForDisplay,
   parseValveMaterialReceiptSourceRow,
   parseReceiptOptionalStockCount,
+  receiptDeleteIdsForDisplayRow,
   receiptOnInDateRange,
+  receiptProductCodeLabel,
   type ValveMaterialReceiptDisplayRow,
   type ValveMaterialReceiptSourceRow,
 } from '@/lib/valve/valveMaterialReceiptList';
@@ -163,12 +164,10 @@ const RECEIPT_ITEMS_PER_PAGE = 10;
 export default function AdminValveMaterialsPage() {
   const searchParams = useSearchParams();
   const [form, setForm] = useState<MaterialReceiptForm>(createEmptyMaterialReceiptForm);
-  const [primaryCategories, setPrimaryCategories] = useState<ValveMaterialCategory[]>([]);
-  const [allCategories, setAllCategories] = useState<ValveMaterialCategory[]>([]);
+  const { allCategories, primaryCategories, categoriesReady } = useAdminValveMaterialCategories();
   const [assemblySchedules, setAssemblySchedules] = useState<ValveAssemblySchedule[]>([]);
   const [rows, setRows] = useState<ReceiptRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [categoriesReady, setCategoriesReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState('');
@@ -201,6 +200,8 @@ export default function AdminValveMaterialsPage() {
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
   const [deletingRowId, setDeletingRowId] = useState<string | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [selectedReceiptRowIds, setSelectedReceiptRowIds] = useState<Set<string>>(() => new Set());
   const [receiptActionError, setReceiptActionError] = useState('');
   const [viewReceiptMemo, setViewReceiptMemo] = useState<{ title: string; text: string } | null>(null);
 
@@ -314,8 +315,6 @@ export default function AdminValveMaterialsPage() {
   }, [allCategories, editHandleCategoryId]);
 
   useEffect(() => {
-    let unsubPrimary = () => {};
-    let unsubAll = () => {};
     let unsubSchedules = () => {};
     let cancelled = false;
 
@@ -324,27 +323,15 @@ export default function AdminValveMaterialsPage() {
         await ensureFirebaseAuthForAdmin();
       } catch (e) {
         console.error('Firebase 인증 준비 오류:', e);
-        if (!cancelled) setCategoriesReady(true);
         return;
       }
       if (cancelled) return;
-
-      unsubPrimary = subscribeValveMaterialPrimaryCategories(
-        (items) => {
-          setPrimaryCategories(items);
-          setCategoriesReady(true);
-        },
-        () => setCategoriesReady(true)
-      );
-      unsubAll = subscribeAllValveMaterialCategories(setAllCategories);
       unsubSchedules = subscribeValveAssemblySchedulesForMaterialDisplay(setAssemblySchedules);
     };
 
     void run();
     return () => {
       cancelled = true;
-      unsubPrimary();
-      unsubAll();
       unsubSchedules();
     };
   }, []);
@@ -503,6 +490,15 @@ export default function AdminValveMaterialsPage() {
     return listRows.slice(start, start + RECEIPT_ITEMS_PER_PAGE);
   }, [listRows, listEffectivePage]);
 
+  const pagedAllSelected =
+    pagedListRows.length > 0 && pagedListRows.every((r) => selectedReceiptRowIds.has(r.id));
+  const pagedSomeSelected =
+    pagedListRows.some((r) => selectedReceiptRowIds.has(r.id)) && !pagedAllSelected;
+
+  useEffect(() => {
+    setSelectedReceiptRowIds(new Set());
+  }, [historyTab, historyFrom, historyTo, listEffectivePage]);
+
   useEffect(() => {
     if (inListPage > Math.max(1, Math.ceil(groupedInRows.length / RECEIPT_ITEMS_PER_PAGE))) {
       setInListPage(Math.max(1, Math.ceil(groupedInRows.length / RECEIPT_ITEMS_PER_PAGE)));
@@ -636,7 +632,7 @@ export default function AdminValveMaterialsPage() {
       submitLeafIds = categoryAssemblyReceiptLeafIds(form);
     }
     if (!form.receivedOn.trim()) {
-      setError(isInboundTab ? '입고일시를 입력해 주세요.' : '출고일시를 입력해 주세요.');
+      setError(isInboundTab ? '입고일을 입력해 주세요.' : '출고일을 입력해 주세요.');
       return;
     }
     const qty = Number(form.quantity);
@@ -835,10 +831,10 @@ export default function AdminValveMaterialsPage() {
     if (!receivedOn) {
       setEditError(
         isAdjustHistory
-          ? '조정일시를 입력해 주세요.'
+          ? '조정일을 입력해 주세요.'
           : isInboundHistory
-            ? '입고일시를 입력해 주세요.'
-            : '출고일시를 입력해 주세요.'
+            ? '입고일을 입력해 주세요.'
+            : '출고일을 입력해 주세요.'
       );
       return;
     }
@@ -1007,17 +1003,73 @@ export default function AdminValveMaterialsPage() {
     }
   };
 
+  const toggleReceiptRowSelected = (rowId: string, checked: boolean) => {
+    setSelectedReceiptRowIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(rowId);
+      else next.delete(rowId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllOnPage = (checked: boolean) => {
+    setSelectedReceiptRowIds((prev) => {
+      const next = new Set(prev);
+      for (const row of pagedListRows) {
+        if (checked) next.add(row.id);
+        else next.delete(row.id);
+      }
+      return next;
+    });
+  };
+
+  const selectAllFilteredReceiptRows = () => {
+    setSelectedReceiptRowIds(new Set(listRows.map((r) => r.id)));
+  };
+
+  const handleBulkDeleteReceiptRows = async () => {
+    if (selectedReceiptRowIds.size === 0) return;
+    const selectedRows = listRows.filter((r) => selectedReceiptRowIds.has(r.id));
+    const deleteIds = [
+      ...new Set(
+        selectedRows.flatMap((row) =>
+          receiptDeleteIdsForDisplayRow(row, outRows, assemblyOutboundBatchSize)
+        )
+      ),
+    ];
+    const hasAssemblyBatch = selectedRows.some((row) => {
+      const asmId = row.assemblyScheduleId.trim();
+      return asmId && (assemblyOutboundBatchSize.get(asmId) ?? 0) > 1;
+    });
+    const hasBundled = selectedRows.some((r) => r.sourceIds.length > 1);
+    const confirmMessage =
+      hasBundled || hasAssemblyBatch
+        ? `선택한 내역(표시 ${selectedRows.length}건, 삭제 전표 ${deleteIds.length}건)을 삭제하면 재고가 원복됩니다. 조립 출고·묶음 전표는 함께 삭제될 수 있습니다. 계속하시겠습니까?`
+        : `선택한 ${selectedRows.length}건의 내역을 삭제하면 재고가 원복됩니다. 계속하시겠습니까?`;
+    if (!window.confirm(confirmMessage)) {
+      return;
+    }
+    setReceiptActionError('');
+    setBulkDeleting(true);
+    try {
+      await ensureFirebaseAuthForAdmin();
+      await commitValveMaterialReceiptDeletes(db, deleteIds);
+      setSelectedReceiptRowIds(new Set());
+      setSuccess(`${selectedRows.length}건의 내역을 삭제했습니다. 재고 현황에도 반영됩니다.`);
+    } catch (err) {
+      console.error('자재 내역 일괄 삭제 오류:', err);
+      setReceiptActionError(
+        '삭제 중 오류가 발생했습니다. Firestore 규칙(valveMaterialReceipts, valveMaterialStockBalances)을 확인해 주세요.'
+      );
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   const handleDeleteReceiptRow = async (row: ValveMaterialReceiptDisplayRow) => {
+    const deleteIds = receiptDeleteIdsForDisplayRow(row, outRows, assemblyOutboundBatchSize);
     const asmId = row.assemblyScheduleId.trim();
     const asmBatchCount = asmId ? assemblyOutboundBatchSize.get(asmId) ?? 0 : 0;
-    const deleteIds =
-      asmId && asmBatchCount > 1
-        ? [
-            ...new Set(
-              outRows.filter((r) => r.assemblyScheduleId.trim() === asmId).map((r) => r.id)
-            ),
-          ]
-        : row.sourceIds;
     const confirmMessage =
       row.sourceIds.length > 1
         ? '묶음 내역 전체가 삭제되며 재고가 원복됩니다. 계속하시겠습니까?'
@@ -1044,7 +1096,7 @@ export default function AdminValveMaterialsPage() {
   };
 
   return (
-    <div className="p-4 sm:p-8 min-w-0 max-w-full overflow-x-hidden">
+    <div className="p-4 sm:p-8 min-w-0 max-w-full overflow-x-auto">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-xl sm:text-2xl font-bold text-gray-900">자재 입출고 등록</h1>
         <Link
@@ -1308,7 +1360,7 @@ export default function AdminValveMaterialsPage() {
 
             <div className={VALVE_ADMIN_FORM_FOOTER_GRID}>
               <DateTimeInput
-                label={isInboundTab ? '입고일시' : '출고일시'}
+                label={isInboundTab ? '입고일' : '출고일'}
                 value={form.receivedOn}
                 onChange={(e) => setForm((prev) => ({ ...prev, receivedOn: e.target.value }))}
                 required
@@ -1324,7 +1376,7 @@ export default function AdminValveMaterialsPage() {
               />
               <div className={VALVE_ADMIN_FORM_MEMO_COL}>
                 <Input
-                  label="비고"
+                  label="제품 코드"
                   value={form.memo}
                   onChange={(e) => setForm((prev) => ({ ...prev, memo: e.target.value }))}
                   placeholder="선택 입력"
@@ -1381,7 +1433,7 @@ export default function AdminValveMaterialsPage() {
             <div className="w-full sm:w-auto sm:min-w-[10rem]">
               <DateInput
                 label={
-                  isAdjustHistory ? '조정일시(부터)' : isInboundHistory ? '입고일시(부터)' : '출고일시(부터)'
+                  isAdjustHistory ? '조정일(부터)' : isInboundHistory ? '입고일(부터)' : '출고일(부터)'
                 }
                 value={historyFrom}
                 onChange={(e) => setHistoryFrom(e.target.value)}
@@ -1390,7 +1442,7 @@ export default function AdminValveMaterialsPage() {
             <div className="w-full sm:w-auto sm:min-w-[10rem]">
               <DateInput
                 label={
-                  isAdjustHistory ? '조정일시(까지)' : isInboundHistory ? '입고일시(까지)' : '출고일시(까지)'
+                  isAdjustHistory ? '조정일(까지)' : isInboundHistory ? '입고일(까지)' : '출고일(까지)'
                 }
                 value={historyTo}
                 onChange={(e) => setHistoryTo(e.target.value)}
@@ -1409,6 +1461,35 @@ export default function AdminValveMaterialsPage() {
             >
               기간 초기화
             </Button>
+            {selectedReceiptRowIds.size > 0 && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mb-0.5 text-red-600 border-red-200 hover:bg-red-50"
+                  disabled={bulkDeleting || editSaving || Boolean(deletingRowId)}
+                  onClick={() => void handleBulkDeleteReceiptRows()}
+                >
+                  {bulkDeleting
+                    ? '삭제 중…'
+                    : `선택 삭제 (${selectedReceiptRowIds.size}건)`}
+                </Button>
+                {listRows.length > pagedListRows.length &&
+                  selectedReceiptRowIds.size < listRows.length && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mb-0.5"
+                      disabled={bulkDeleting || editSaving || Boolean(deletingRowId)}
+                      onClick={selectAllFilteredReceiptRows}
+                    >
+                      조회 결과 전체 선택 ({listRows.length}건)
+                    </Button>
+                  )}
+              </>
+            )}
           </div>
           {historyPeriodActive && !loading && (
             <p className="text-xs text-gray-600">
@@ -1447,8 +1528,8 @@ export default function AdminValveMaterialsPage() {
             {isAdjustHistory ? '조정' : isInboundHistory ? '입고' : '출고'} 내역이 없습니다.
           </div>
         ) : (
-          <div className="min-w-0">
-            <table className="w-full table-fixed divide-y divide-gray-200 border-collapse">
+          <div className="min-w-0 overflow-x-auto">
+            <table className="w-full min-w-[1000px] table-fixed divide-y divide-gray-200 border-collapse">
               <colgroup>
                 {(isAdjustHistory ? VALVE_RECEIPT_COLGROUP_ADJUST : VALVE_RECEIPT_COLGROUP_INOUT).map(
                   (pct, i) => (
@@ -1458,13 +1539,28 @@ export default function AdminValveMaterialsPage() {
               </colgroup>
               <thead className="bg-gray-50">
                 <tr>
+                  <th className={valveReceiptTh('select')}>
+                    <span className="sr-only">선택</span>
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 rounded border-gray-300"
+                      checked={pagedAllSelected}
+                      disabled={bulkDeleting || pagedListRows.length === 0}
+                      ref={(el) => {
+                        if (el) el.indeterminate = pagedSomeSelected;
+                      }}
+                      onChange={(e) => toggleSelectAllOnPage(e.target.checked)}
+                      aria-label="현재 페이지 전체 선택"
+                    />
+                  </th>
                   <th className={valveReceiptTh('no')}>No.</th>
                   <th className={valveReceiptTh('date')}>
-                    {isAdjustHistory ? '조정일시' : isInboundHistory ? '입고일시' : '출고일시'}
+                    {isAdjustHistory ? '조정일' : isInboundHistory ? '입고일' : '출고일'}
                   </th>
                   <th className={valveReceiptTh('product')}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
                   </th>
+                  {!isAdjustHistory && <th className={valveReceiptTh('code')}>제품 코드</th>}
                   <th className={valveReceiptTh('body')}>
                     {VALVE_ASSEMBLY_LIST_HEADERS.body}
                   </th>
@@ -1492,9 +1588,7 @@ export default function AdminValveMaterialsPage() {
                   ) : (
                     <th className={valveReceiptThQty()}>수량</th>
                   )}
-                  <th className={valveReceiptTh('reason')}>
-                    {isAdjustHistory ? '사유' : '비고'}
-                  </th>
+                  {isAdjustHistory && <th className={valveReceiptTh('reason')}>사유</th>}
                   {!isAdjustHistory && <th className={valveReceiptTh('registered')}>등록</th>}
                   <th className={valveReceiptTh('actions')}>관리</th>
                 </tr>
@@ -1507,41 +1601,59 @@ export default function AdminValveMaterialsPage() {
                   const dateTitle = formatReceiptDateTimeLabel(row.receivedOn);
                   return (
                   <tr key={row.id} className="hover:bg-gray-50">
+                    <td className={valveReceiptTd('no', 'whitespace-nowrap')}>
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 rounded border-gray-300"
+                        checked={selectedReceiptRowIds.has(row.id)}
+                        disabled={bulkDeleting || deletingRowId === row.id}
+                        onChange={(e) => toggleReceiptRowSelected(row.id, e.target.checked)}
+                        aria-label={`${rowNo}번 내역 선택`}
+                      />
+                    </td>
                     <td className={valveReceiptTd('no', 'text-gray-900 whitespace-nowrap')}>{rowNo}</td>
                     <td
                       className={valveReceiptTd('date', 'text-gray-900 whitespace-nowrap')}
                       title={dateTitle}
                     >
-                      {formatReceiptDateTimeTableLabel(row.receivedOn)}
+                      {formatReceiptDateTableLabel(row.receivedOn)}
                     </td>
                     <td
-                      className={valveReceiptTd('product', 'text-gray-900 truncate')}
+                      className={valveReceiptTd('product', 'text-gray-900')}
                       title={cols.valveType}
                     >
                       {cols.valveType}
                     </td>
-                    <td className={valveReceiptTd('body', 'text-gray-600 truncate')} title={cols.body}>
-                      {cols.body || '—'}
+                    {!isAdjustHistory && (
+                      <td
+                        className={valveReceiptTd('code', 'font-medium text-gray-900')}
+                        title={row.memo.trim() || undefined}
+                      >
+                        {receiptProductCodeLabel(row.memo)}
+                      </td>
+                    )}
+                    <td className={valveReceiptTd('body', 'text-gray-600')} title={cols.body}>
+                      {cols.body}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.insert}>
-                      {cols.insert || '—'}
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.insert}>
+                      {cols.insert}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.ball}>
-                      {cols.ball || '—'}
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.ball}>
+                      {cols.ball}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.stem}>
-                      {cols.stem || '—'}
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.stem}>
+                      {cols.stem}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.handle}>
-                      {cols.handle || '—'}
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.handle}>
+                      {cols.handle}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')} title={cols.color}>
-                      {cols.color || '—'}
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')} title={cols.color}>
+                      {cols.color}
                     </td>
                     {isAdjustHistory ? (
                       <>
                         <td className={valveReceiptTd('qty', 'text-gray-900 whitespace-nowrap')}>
-                          {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : '—'}
+                          {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : ''}
                         </td>
                         <td
                           className={valveReceiptTd(
@@ -1558,7 +1670,7 @@ export default function AdminValveMaterialsPage() {
                           {row.balanceDelta > 0 ? `+${row.balanceDelta.toLocaleString()}` : row.balanceDelta.toLocaleString()}
                         </td>
                         <td className={valveReceiptTd('qty', 'font-medium text-blue-700 whitespace-nowrap')}>
-                          {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : '—'}
+                          {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : ''}
                         </td>
                       </>
                     ) : (
@@ -1566,17 +1678,19 @@ export default function AdminValveMaterialsPage() {
                         {row.quantity.toLocaleString()}
                       </td>
                     )}
-                    <td className={valveReceiptTd('reason', 'text-gray-600')}>
-                      <ValveAdjustReasonCell
-                        memo={row.memo}
-                        onOpen={(text) =>
-                          setViewReceiptMemo({
-                            title: isAdjustHistory ? '조정 사유' : '비고',
-                            text,
-                          })
-                        }
-                      />
-                    </td>
+                    {isAdjustHistory && (
+                      <td className={valveReceiptTd('reason', 'text-gray-600')}>
+                        <ValveAdjustReasonCell
+                          memo={row.memo}
+                          onOpen={(text) =>
+                            setViewReceiptMemo({
+                              title: '조정 사유',
+                              text,
+                            })
+                          }
+                        />
+                      </td>
+                    )}
                     {!isAdjustHistory && (
                       <td
                         className={valveReceiptTd('registered', 'text-gray-600 whitespace-nowrap')}
@@ -1593,7 +1707,10 @@ export default function AdminValveMaterialsPage() {
                           size="sm"
                           className="h-7 px-1.5 text-[11px] min-w-0"
                           disabled={
-                            deletingRowId === row.id || editSaving || row.sourceIds.length > 1
+                            bulkDeleting ||
+                            deletingRowId === row.id ||
+                            editSaving ||
+                            row.sourceIds.length > 1
                           }
                           title={
                             row.sourceIds.length > 1
@@ -1609,7 +1726,7 @@ export default function AdminValveMaterialsPage() {
                           variant="outline"
                           size="sm"
                           className="h-7 px-1.5 text-[11px] min-w-0 text-red-600 border-red-200 hover:bg-red-50"
-                          disabled={deletingRowId === row.id || editSaving}
+                          disabled={bulkDeleting || deletingRowId === row.id || editSaving}
                           onClick={() => void handleDeleteReceiptRow(row)}
                         >
                           {deletingRowId === row.id ? '…' : '삭제'}
@@ -1695,7 +1812,7 @@ export default function AdminValveMaterialsPage() {
                   <div>
                     <span className="text-xs text-gray-500">{VALVE_ASSEMBLY_LIST_HEADERS.valveType}</span>
                     <p className="font-medium text-gray-900">
-                      {editPrimaryLabel || editRow.assembly.valveType || '—'}
+                      {editPrimaryLabel || editRow.assembly.valveType}
                     </p>
                   </div>
                   {editReceiptLoading ? (
@@ -1842,7 +1959,7 @@ export default function AdminValveMaterialsPage() {
               )}
               <DateTimeInput
                 label={
-                  isAdjustHistory ? '조정일시' : isInboundHistory ? '입고일시' : '출고일시'
+                  isAdjustHistory ? '조정일' : isInboundHistory ? '입고일' : '출고일'
                 }
                 value={editForm.receivedOn}
                 onChange={(e) => setEditForm((f) => ({ ...f, receivedOn: e.target.value }))}
@@ -1867,7 +1984,7 @@ export default function AdminValveMaterialsPage() {
                 />
               )}
               <Input
-                label={isAdjustHistory ? '조정 사유' : '비고'}
+                label={isAdjustHistory ? '조정 사유' : '제품 코드'}
                 value={editForm.memo}
                 onChange={(e) => setEditForm((f) => ({ ...f, memo: e.target.value }))}
               />
@@ -1899,7 +2016,7 @@ export default function AdminValveMaterialsPage() {
 
       <ValveAdjustReasonDialog
         open={viewReceiptMemo != null}
-        title={viewReceiptMemo?.title ?? '비고'}
+        title={viewReceiptMemo?.title ?? '제품 코드'}
         text={viewReceiptMemo?.text ?? ''}
         onClose={() => setViewReceiptMemo(null)}
       />

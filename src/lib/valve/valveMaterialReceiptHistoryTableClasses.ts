@@ -4,11 +4,20 @@ export const VALVE_RECEIPT_TABLE_TH =
 
 export const VALVE_RECEIPT_TABLE_TD = 'px-2 py-1.5 text-xs sm:text-sm align-middle';
 
+/** 목록 셀 — 한 줄(잘림 시 title 툴팁) */
+export const VALVE_TABLE_CELL_ONE_LINE = 'min-w-0 max-w-0 truncate whitespace-nowrap';
+
+/** 제품 코드 — 전체 표시(하이픈 단위 줄바꿈, 행 높이는 코드 열만 늘어날 수 있음) */
+export const VALVE_TABLE_CELL_PRODUCT_CODE =
+  'text-left min-w-0 break-all whitespace-normal leading-snug';
+
 /** table-fixed + colgroup — 제품 열이 남는 너비를 삼키지 않도록 % 고정 */
 export const VALVE_RECEIPT_COL_WIDTH = {
+  select: '',
   no: '',
   date: '',
   product: '',
+  code: '',
   body: '',
   assemblyPart: '',
   qty: '',
@@ -17,37 +26,38 @@ export const VALVE_RECEIPT_COL_WIDTH = {
   actions: '',
 } as const;
 
-/** 입·출고 내역 (13열) — 합 100% */
+/** 입·출고 내역 (선택 + 제품·제품코드 … 14열) — 바디·부품 열 여유 */
 export const VALVE_RECEIPT_COLGROUP_INOUT: readonly number[] = [
-  3, 7, 11, 5, 5, 5, 4.5, 5, 4.5, 6, 13, 10, 21,
+  2, 3, 7, 10, 10, 6.5, 5.5, 5, 5, 4.5, 5, 4.5, 6, 10, 16,
 ];
 
-/** 조정 탭 (14열) — 합 100% */
+/** 조정 탭 (선택 + 14열) */
 export const VALVE_RECEIPT_COLGROUP_ADJUST: readonly number[] = [
-  3, 6.5, 10, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 17, 23,
+  2, 3, 6.5, 9.5, 6, 5, 5, 5, 4.5, 5, 4.5, 4.5, 17, 20,
 ];
 
 /** 재고 패널 조정 내역 (13열) — 합 100% */
 export const VALVE_RECEIPT_COLGROUP_ADJUST_PANEL: readonly number[] = [
-  3, 7, 11.5, 5, 5, 5, 4.5, 5, 4.5, 5.5, 5.5, 5.5, 33,
+  3, 7, 11, 6, 5, 5, 5, 4.5, 5, 4.5, 5.5, 5.5, 33.5,
 ];
 
-/** 조립 계획 목록 (17열) — 합 100% */
+/** 조립 계획 목록 (선택 + 17열) — 합 100%. 제품·제품코드 열 넓게 */
 export const VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP: readonly number[] = [
-  3, 7.5, 4, 5.5, 10.5, 4, 7.5, 5, 5, 4.5, 5, 6, 5.5, 5.5, 5.5, 5.5, 10.5,
+  2, 3, 6.5, 3.5, 4, 11, 12, 5, 5, 5, 4.5, 5, 5, 5, 5.5, 5.5, 5, 7.5,
 ];
 
 /** 조립 계획 현황 (19열: 계획·완료·잔여 … 시작·종료) */
 export const VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP: readonly number[] = [
-  2, 5.5, 3, 4.5, 9.5, 3, 3, 3, 9, 5, 5, 3.5, 3.5, 6, 4, 5.5, 5.5, 2, 4,
+  2, 5.5, 3, 4.5, 12, 3, 3, 3, 8.5, 6.5, 5.5, 4, 4, 5.5, 4.5, 5, 5.5, 2, 13,
 ];
 
-/** 조립 완료 목록 (9열: No·등록일시·목적·고객사·제품코드·계획·완료·잔여·비고) — 합 100% */
+/** 조립 완료 목록 (9열: No·완료 등록일·목적·고객사·제품코드·계획·완료·잔여·비고) — 합 100% */
 export const VALVE_ASSEMBLY_COMPLETION_LIST_COLGROUP: readonly number[] = [
   4, 12, 4.5, 10, 17, 4.5, 4.5, 4.5, 3.5,
 ];
 
 type AsmScheduleListCol =
+  | 'select'
   | 'no'
   | 'registered'
   | 'reason'
@@ -63,15 +73,16 @@ type AsmScheduleListCol =
   | 'actions';
 
 const ASM_SCHEDULE_CELL_ALIGN: Record<AsmScheduleListCol, string> = {
+  select: 'text-center',
   no: 'text-center tabular-nums',
   registered: 'text-center tabular-nums whitespace-nowrap',
   reason: 'text-center whitespace-nowrap',
-  customer: 'text-left max-w-0 truncate',
-  code: 'text-left max-w-0 truncate',
+  customer: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  code: VALVE_TABLE_CELL_PRODUCT_CODE,
   qty: 'text-right tabular-nums whitespace-nowrap',
-  product: 'text-left max-w-0 truncate',
-  part: 'text-center max-w-0 truncate',
-  handlePart: 'text-left max-w-0 truncate',
+  product: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  part: `text-center ${VALVE_TABLE_CELL_ONE_LINE}`,
+  handlePart: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   date: 'text-center tabular-nums whitespace-nowrap',
   dateEnd: 'text-center tabular-nums whitespace-nowrap pr-3 sm:pr-4',
   memo: 'text-center whitespace-nowrap pl-3 sm:pl-4',
@@ -89,17 +100,18 @@ export function asmScheduleListTd(col: AsmScheduleListCol, extra = ''): string {
 const ASM_SCHEDULE_STATUS_TABLE_TH = VALVE_RECEIPT_TABLE_TH;
 const ASM_SCHEDULE_STATUS_TABLE_TD = VALVE_RECEIPT_TABLE_TD;
 
-/** 조립 계획 현황 전용 — 좁은 패딩·줄바꿈(내용 전체 표시) */
+/** 조립 계획 현황 전용 */
 const ASM_SCHEDULE_STATUS_CELL_ALIGN: Record<AsmScheduleListCol, string> = {
+  select: 'text-center',
   no: 'text-center tabular-nums whitespace-nowrap',
   registered: 'text-center tabular-nums whitespace-nowrap',
   reason: 'text-center whitespace-nowrap',
-  customer: 'text-left break-words',
-  code: 'text-left break-all font-medium',
+  customer: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  code: `${VALVE_TABLE_CELL_PRODUCT_CODE} font-medium`,
   qty: 'text-right tabular-nums whitespace-nowrap',
-  product: 'text-left break-words',
-  part: 'text-center break-words',
-  handlePart: 'text-left break-words',
+  product: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  part: `text-center ${VALVE_TABLE_CELL_ONE_LINE}`,
+  handlePart: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   date: 'text-center tabular-nums whitespace-nowrap',
   dateEnd: 'text-center tabular-nums whitespace-nowrap',
   memo: 'text-center whitespace-nowrap px-0.5',
@@ -122,6 +134,7 @@ type ReceiptAlignCol =
   | 'no'
   | 'date'
   | 'product'
+  | 'code'
   | 'body'
   | 'part'
   | 'qty'
@@ -132,9 +145,10 @@ type ReceiptAlignCol =
 const RECEIPT_CELL_ALIGN: Record<ReceiptAlignCol, string> = {
   no: 'text-center tabular-nums',
   date: 'text-center tabular-nums',
-  product: 'text-left',
-  body: 'text-center',
-  part: 'text-center',
+  product: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
+  code: VALVE_TABLE_CELL_PRODUCT_CODE,
+  body: `text-center ${VALVE_TABLE_CELL_ONE_LINE}`,
+  part: `text-center ${VALVE_TABLE_CELL_ONE_LINE}`,
   qty: 'text-right tabular-nums',
   reason: 'text-center',
   registered: 'text-center tabular-nums',
@@ -143,12 +157,16 @@ const RECEIPT_CELL_ALIGN: Record<ReceiptAlignCol, string> = {
 
 function thAlignForCol(col: keyof typeof VALVE_RECEIPT_COL_WIDTH): ReceiptAlignCol {
   switch (col) {
+    case 'select':
+      return 'no';
     case 'no':
       return 'no';
     case 'date':
       return 'date';
     case 'product':
       return 'product';
+    case 'code':
+      return 'code';
     case 'body':
       return 'body';
     case 'reason':

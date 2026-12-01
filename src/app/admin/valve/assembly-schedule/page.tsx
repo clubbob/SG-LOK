@@ -13,9 +13,8 @@ import {
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
 import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
+import { useAdminValveMaterialCategories } from '@/lib/valve/useAdminValveMaterialCategories';
 import {
-  subscribeAllValveMaterialCategories,
-  subscribeValveMaterialPrimaryCategories,
 } from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import { valveMaterialSelectClassName, type ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
@@ -37,14 +36,31 @@ import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/v
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
 import {
   assemblyScheduleIdsWithOverlappingPlannedDates,
+  VALVE_ASSEMBLY_LINE_OPTIONS,
+  VALVE_ASSEMBLY_LINE_LABELS,
+  VALVE_ASSEMBLY_LINE_1,
+  VALVE_ASSEMBLY_LINE_2,
+  VALVE_ASSEMBLY_LINE_3,
+  assemblyScheduleLineListTabLabel,
+  filterAssemblySchedulesByLineTab,
   VALVE_ASSEMBLY_REASON_LABELS,
+  type AssemblyScheduleLineListTab,
   VALVE_ASSEMBLY_REASON_ORDER,
   VALVE_ASSEMBLY_REASON_STOCK,
+  type ValveAssemblyLine,
   type ValveAssemblySchedule,
   type ValveAssemblyScheduleReason,
 } from '@/lib/valve/valveAssemblySchedule';
 
 type AssemblyScheduleFormReason = ValveAssemblyScheduleReason | '';
+type AssemblyScheduleFormLine = ValveAssemblyLine | '';
+
+const ASSEMBLY_SCHEDULE_LINE_LIST_TABS: AssemblyScheduleLineListTab[] = [
+  'all',
+  VALVE_ASSEMBLY_LINE_1,
+  VALVE_ASSEMBLY_LINE_2,
+  VALVE_ASSEMBLY_LINE_3,
+];
 
 const EMPTY_FORM = {
   primaryCategoryId: '',
@@ -55,6 +71,7 @@ const EMPTY_FORM = {
   handleCategoryId: '',
   handleColorCategoryId: '',
   quantity: '',
+  assemblyLine: '' as AssemblyScheduleFormLine,
   plannedDateStart: '',
   plannedDateEnd: '',
   reason: '' as AssemblyScheduleFormReason,
@@ -90,15 +107,13 @@ function formatCreatedAt(ms: number): string {
   });
 }
 
-function formatCreatedAtCompact(ms: number): string {
+function formatCreatedDateCompact(ms: number): string {
   if (!ms) return '';
   const d = new Date(ms);
   const yy = String(d.getFullYear()).slice(-2);
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
-  const h = String(d.getHours()).padStart(2, '0');
-  const m = String(d.getMinutes()).padStart(2, '0');
-  return `${yy}.${mm}.${dd} ${h}:${m}`;
+  return `${yy}.${mm}.${dd}`;
 }
 
 function legacySpecLabel(
@@ -110,15 +125,12 @@ function legacySpecLabel(
     categoryLabel(items, row.tertiaryCategoryId),
     categoryLabel(items, row.quaternaryCategoryId),
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(' / ') : '—';
+  return parts.length > 0 ? parts.join(' / ') : '';
 }
 
 export default function AdminValveAssemblySchedulePage() {
   const [form, setForm] = useState(EMPTY_FORM);
-  const [primaryCategories, setPrimaryCategories] = useState<ValveMaterialCategory[]>([]);
-  const [allCategories, setAllCategories] = useState<ValveMaterialCategory[]>([]);
   const [schedules, setSchedules] = useState<ValveAssemblySchedule[]>([]);
-  const [categoriesReady, setCategoriesReady] = useState(false);
   const [listReady, setListReady] = useState(false);
   const [listError, setListError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -131,6 +143,15 @@ export default function AdminValveAssemblySchedulePage() {
   const [subscriptionEpoch, setSubscriptionEpoch] = useState(0);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const [memoPreview, setMemoPreview] = useState<string | null>(null);
+  const [selectedScheduleIds, setSelectedScheduleIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [deletingScheduleId, setDeletingScheduleId] = useState<string | null>(null);
+  const [listLineTab, setListLineTab] = useState<AssemblyScheduleLineListTab>('all');
+
+  const { allCategories, primaryCategories, categoriesReady } = useAdminValveMaterialCategories(
+    subscriptionEpoch,
+    firebaseAuthReady
+  );
 
   const clearListActionFeedback = () => {
     setListActionError('');
@@ -151,6 +172,37 @@ export default function AdminValveAssemblySchedulePage() {
     () => assemblyScheduleIdsWithOverlappingPlannedDates(schedules),
     [schedules]
   );
+
+  const filteredSchedules = useMemo(
+    () => filterAssemblySchedulesByLineTab(schedules, listLineTab),
+    [schedules, listLineTab]
+  );
+
+  const lineTabCounts = useMemo(() => {
+    const counts = {} as Record<AssemblyScheduleLineListTab, number>;
+    for (const tab of ASSEMBLY_SCHEDULE_LINE_LIST_TABS) {
+      counts[tab] = filterAssemblySchedulesByLineTab(schedules, tab).length;
+    }
+    return counts;
+  }, [schedules]);
+
+  const allSchedulesSelected =
+    filteredSchedules.length > 0 &&
+    filteredSchedules.every((s) => selectedScheduleIds.has(s.id));
+  const someSchedulesSelected =
+    filteredSchedules.some((s) => selectedScheduleIds.has(s.id)) && !allSchedulesSelected;
+
+  useEffect(() => {
+    const valid = new Set(filteredSchedules.map((s) => s.id));
+    setSelectedScheduleIds((prev) => {
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filteredSchedules]);
+
+  useEffect(() => {
+    setSelectedScheduleIds(new Set());
+  }, [listLineTab]);
 
   const primarySkipsSecondary = useMemo(
     () => valveMaterialPrimarySkipsSecondary(primaryLabel),
@@ -203,7 +255,6 @@ export default function AdminValveAssemblySchedulePage() {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     clearListActionFeedback();
-    setCategoriesReady(false);
     setListReady(false);
     try {
       await ensureFirebaseAuthForAdmin();
@@ -211,7 +262,6 @@ export default function AdminValveAssemblySchedulePage() {
     } catch (e) {
       console.error(e);
       setRefreshing(false);
-      setCategoriesReady(true);
       setListReady(true);
     }
   }, []);
@@ -245,27 +295,6 @@ export default function AdminValveAssemblySchedulePage() {
       cancelled = true;
     };
   }, [subscriptionEpoch]);
-
-  useEffect(() => {
-    if (!firebaseAuthReady) return;
-    let unsubPrimary = () => {};
-    let unsubAll = () => {};
-    setCategoriesReady(false);
-
-    unsubPrimary = subscribeValveMaterialPrimaryCategories(
-      (items) => {
-        setPrimaryCategories(items);
-        setCategoriesReady(true);
-      },
-      () => setCategoriesReady(true)
-    );
-    unsubAll = subscribeAllValveMaterialCategories(setAllCategories);
-
-    return () => {
-      unsubPrimary();
-      unsubAll();
-    };
-  }, [subscriptionEpoch, firebaseAuthReady]);
 
   useEffect(() => {
     if (!firebaseAuthReady) return;
@@ -352,6 +381,10 @@ export default function AdminValveAssemblySchedulePage() {
       setError('수량은 1 이상의 정수로 입력해 주세요.');
       return false;
     }
+    if (!form.assemblyLine) {
+      setError('조립 라인을 선택해 주세요.');
+      return false;
+    }
     if (!form.primaryCategoryId) {
       setError(`${VALVE_ASSEMBLY_FORM_LABELS.valveType}을 선택해 주세요.`);
       return false;
@@ -419,6 +452,7 @@ export default function AdminValveAssemblySchedulePage() {
     handleCategoryId: primarySkipsSecondary ? null : form.handleCategoryId || null,
     handleColorCategoryId: primarySkipsSecondary ? null : form.handleColorCategoryId || null,
     quantity: Number.parseInt(form.quantity, 10),
+    assemblyLine: form.assemblyLine,
     plannedDateStart: form.plannedDateStart.trim(),
     plannedDateEnd: form.plannedDateEnd.trim(),
     reason: form.reason as ValveAssemblyScheduleReason,
@@ -485,6 +519,7 @@ export default function AdminValveAssemblySchedulePage() {
       handleCategoryId: row.handleCategoryId ?? '',
       handleColorCategoryId: row.handleColorCategoryId ?? '',
       quantity: String(row.quantity),
+      assemblyLine: row.assemblyLine ?? '',
       plannedDateStart: row.plannedDateStart || row.plannedDate,
       plannedDateEnd: row.plannedDateEnd,
       reason: row.reason,
@@ -497,27 +532,101 @@ export default function AdminValveAssemblySchedulePage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const deleteScheduleOnServer = async (id: string): Promise<{ ok: boolean; message: string }> => {
+    const headers = await authHeaders();
+    const res = await fetch('/api/admin/valve/assembly-schedules', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ id, active: false }),
+    });
+    const data = await readResponseJsonSafe<{ message?: string }>(res);
+    if (!res.ok) {
+      return { ok: false, message: data?.message || '삭제에 실패했습니다.' };
+    }
+    return { ok: true, message: data?.message?.trim() || '삭제했습니다.' };
+  };
+
+  const toggleScheduleSelected = (id: string, checked: boolean) => {
+    setSelectedScheduleIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllSchedules = (checked: boolean) => {
+    setSelectedScheduleIds(checked ? new Set(filteredSchedules.map((s) => s.id)) : new Set());
+  };
+
   const handleDelete = async (row: ValveAssemblySchedule) => {
     if (!window.confirm(`제품 코드 「${row.valveModel}」 조립 일정을 삭제할까요?`)) return;
     clearListActionFeedback();
+    setDeletingScheduleId(row.id);
     try {
       await ensureFirebaseAuthForAdmin();
-      const headers = await authHeaders();
-      const res = await fetch('/api/admin/valve/assembly-schedules', {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ id: row.id, active: false }),
-      });
-      const data = await readResponseJsonSafe<{ message?: string }>(res);
-      if (!res.ok) {
-        setListActionError(data?.message || '삭제에 실패했습니다.');
+      const result = await deleteScheduleOnServer(row.id);
+      if (!result.ok) {
+        setListActionError(result.message);
         return;
       }
       if (editingId === row.id) resetFormExceptPrimary();
-      setListActionSuccess('삭제했습니다.');
+      setSelectedScheduleIds((prev) => {
+        if (!prev.has(row.id)) return prev;
+        const next = new Set(prev);
+        next.delete(row.id);
+        return next;
+      });
+      setListActionSuccess(result.message);
     } catch (e) {
       console.error(e);
       setListActionError('삭제에 실패했습니다.');
+    } finally {
+      setDeletingScheduleId(null);
+    }
+  };
+
+  const handleBulkDeleteSchedules = async () => {
+    if (selectedScheduleIds.size === 0) return;
+    const ids = [...selectedScheduleIds];
+    if (
+      !window.confirm(
+        `선택한 조립 계획 ${ids.length}건을 삭제할까요? 연결된 조립 출고 내역이 있으면 함께 제거되며 재고가 원복됩니다.`
+      )
+    ) {
+      return;
+    }
+    clearListActionFeedback();
+    setBulkDeleting(true);
+    try {
+      await ensureFirebaseAuthForAdmin();
+      let deleted = 0;
+      let lastMessage = '';
+      for (const id of ids) {
+        const result = await deleteScheduleOnServer(id);
+        if (!result.ok) {
+          setListActionError(
+            deleted > 0
+              ? `${deleted}건 삭제 후 오류: ${result.message}`
+              : result.message
+          );
+          return;
+        }
+        deleted += 1;
+        lastMessage = result.message;
+        if (editingId === id) resetFormExceptPrimary();
+      }
+      setSelectedScheduleIds(new Set());
+      setListActionSuccess(
+        deleted === 1
+          ? lastMessage
+          : `선택한 조립 계획 ${deleted}건을 삭제했습니다.`
+      );
+    } catch (e) {
+      console.error(e);
+      setListActionError('삭제에 실패했습니다.');
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -545,7 +654,7 @@ export default function AdminValveAssemblySchedulePage() {
           {editingId ? '조립 계획 수정' : '조립 계획 등록'}
         </h2>
         <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <div>
               <label htmlFor="asm-reason" className="mb-1 block text-sm font-medium text-gray-700">
                 목적 <span className="text-red-600">*</span>
@@ -595,6 +704,31 @@ export default function AdminValveAssemblySchedulePage() {
               onChange={(e) => setForm((p) => ({ ...p, quantity: e.target.value }))}
               required
             />
+            <div>
+              <label htmlFor="asm-line" className="mb-1 block text-sm font-medium text-gray-700">
+                조립 라인 <span className="text-red-600">*</span>
+              </label>
+              <select
+                id="asm-line"
+                value={form.assemblyLine}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setForm((p) => ({
+                    ...p,
+                    assemblyLine: v === '' ? '' : (v as ValveAssemblyLine),
+                  }));
+                }}
+                className={valveMaterialSelectClassName}
+                required
+              >
+                <option value="">선택</option>
+                {VALVE_ASSEMBLY_LINE_OPTIONS.map((line) => (
+                  <option key={line} value={line}>
+                    {VALVE_ASSEMBLY_LINE_LABELS[line]}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
@@ -816,12 +950,74 @@ export default function AdminValveAssemblySchedulePage() {
       </div>
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="border-b border-gray-200 px-4 py-4 sm:px-6">
+        <div className="border-b border-gray-200 px-4 py-4 sm:px-6 space-y-3">
           <h2 className="text-lg font-semibold text-gray-900">조립 계획 목록</h2>
+          {listReady && !listError && schedules.length > 0 && (
+            <nav
+              className="flex flex-wrap gap-1 border-b border-gray-200 -mx-1 px-1"
+              aria-label="조립 라인별 목록"
+            >
+              {ASSEMBLY_SCHEDULE_LINE_LIST_TABS.map((tab) => {
+                const selected = listLineTab === tab;
+                const count = lineTabCounts[tab];
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setListLineTab(tab)}
+                    className={[
+                      '-mb-px px-3 py-2 text-sm font-semibold transition-colors whitespace-nowrap border-b-2',
+                      selected
+                        ? 'border-blue-600 text-blue-700'
+                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300',
+                    ].join(' ')}
+                  >
+                    {assemblyScheduleLineListTabLabel(tab)}
+                    <span className="ml-1 font-medium tabular-nums text-xs sm:text-sm">
+                      ({count})
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
           {listReady && !listError && (
-            <p className="mt-1 text-xs text-gray-600">
-              <span className="font-medium tabular-nums">{schedules.length}</span>건
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-gray-600">
+                {listLineTab === 'all' ? (
+                  <>
+                    종합{' '}
+                    <span className="font-medium tabular-nums">{filteredSchedules.length}</span>건
+                    {schedules.length !== filteredSchedules.length && (
+                      <>
+                        {' '}
+                        (전체 등록{' '}
+                        <span className="font-medium tabular-nums">{schedules.length}</span>건)
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {assemblyScheduleLineListTabLabel(listLineTab)}{' '}
+                    <span className="font-medium tabular-nums">{filteredSchedules.length}</span>건
+                  </>
+                )}
+              </p>
+              {selectedScheduleIds.size > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-red-600 border-red-200 hover:bg-red-50"
+                  disabled={bulkDeleting || Boolean(deletingScheduleId) || saving}
+                  onClick={() => void handleBulkDeleteSchedules()}
+                >
+                  {bulkDeleting
+                    ? '삭제 중…'
+                    : `선택 삭제 (${selectedScheduleIds.size}건)`}
+                </Button>
+              )}
+            </div>
           )}
           {listError && (
             <p className="mt-2 text-sm text-red-600" role="alert">
@@ -834,9 +1030,15 @@ export default function AdminValveAssemblySchedulePage() {
           <p className="p-8 text-center text-gray-600">목록을 불러오는 중…</p>
         ) : schedules.length === 0 ? (
           <p className="p-8 text-center text-gray-500">등록된 조립 일정이 없습니다.</p>
+        ) : filteredSchedules.length === 0 ? (
+          <p className="p-8 text-center text-gray-500">
+            {listLineTab === 'all'
+              ? '표시할 조립 계획이 없습니다.'
+              : `${assemblyScheduleLineListTabLabel(listLineTab)}에 등록된 조립 계획이 없습니다.`}
+          </p>
         ) : (
           <div className="min-w-0 overflow-x-auto">
-              <table className="w-full table-fixed divide-y divide-gray-200 border-collapse">
+              <table className="w-full min-w-[1100px] table-fixed divide-y divide-gray-200 border-collapse">
                 <colgroup>
                   {VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP.map((pct, i) => (
                     <col key={i} style={{ width: `${pct}%` }} />
@@ -844,15 +1046,29 @@ export default function AdminValveAssemblySchedulePage() {
                 </colgroup>
                 <thead className="bg-gray-50">
                   <tr>
+                    <th className={asmScheduleListTh('select')}>
+                      <span className="sr-only">선택</span>
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 rounded border-gray-300"
+                        checked={allSchedulesSelected}
+                        disabled={bulkDeleting || filteredSchedules.length === 0}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someSchedulesSelected;
+                        }}
+                        onChange={(e) => toggleSelectAllSchedules(e.target.checked)}
+                        aria-label="목록 전체 선택"
+                      />
+                    </th>
                     <th className={asmScheduleListTh('no')}>No.</th>
-                    <th className={asmScheduleListTh('registered')}>등록일시</th>
+                    <th className={asmScheduleListTh('registered')}>등록일</th>
                     <th className={asmScheduleListTh('reason')}>목적</th>
                     <th className={asmScheduleListTh('customer')}>고객사</th>
-                    <th className={asmScheduleListTh('code')}>제품 코드</th>
-                    <th className={asmScheduleListTh('qty')}>수량</th>
                     <th className={asmScheduleListTh('product')}>
                       {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
                     </th>
+                    <th className={asmScheduleListTh('code')}>제품 코드</th>
+                    <th className={asmScheduleListTh('qty')}>수량</th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
                     <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.ball}</th>
@@ -866,14 +1082,24 @@ export default function AdminValveAssemblySchedulePage() {
                   </tr>
                 </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {schedules.map((row, index) => (
+                    {filteredSchedules.map((row, index) => (
                       <tr key={row.id} className="hover:bg-gray-50/80">
+                        <td className={asmScheduleListTd('select')}>
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 rounded border-gray-300"
+                            checked={selectedScheduleIds.has(row.id)}
+                            disabled={bulkDeleting || deletingScheduleId === row.id}
+                            onChange={(e) => toggleScheduleSelected(row.id, e.target.checked)}
+                            aria-label={`${index + 1}번 조립 계획 선택`}
+                          />
+                        </td>
                         <td className={asmScheduleListTd('no', 'text-gray-900')}>{index + 1}</td>
                         <td
-                          className={asmScheduleListTd('registered', 'text-gray-700')}
-                          title={formatCreatedAt(row.createdAtMs)}
+                          className={asmScheduleListTd('registered', 'text-gray-700 tabular-nums')}
+                          title={row.createdAtMs ? formatCreatedAt(row.createdAtMs) : undefined}
                         >
-                          {formatCreatedAtCompact(row.createdAtMs)}
+                          {formatCreatedDateCompact(row.createdAtMs)}
                         </td>
                         <td className={asmScheduleListTd('reason')}>
                           {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
@@ -881,16 +1107,16 @@ export default function AdminValveAssemblySchedulePage() {
                         <td className={asmScheduleListTd('customer')} title={row.customerOrderRef}>
                           {row.customerOrderRef}
                         </td>
-                        <td className={asmScheduleListTd('code', 'font-medium text-gray-900')} title={row.valveModel}>
-                          {row.valveModel}
-                        </td>
-                        <td className={asmScheduleListTd('qty', 'text-gray-900')}>{row.quantity}</td>
                         <td
                           className={asmScheduleListTd('product', 'text-gray-900')}
                           title={categoryLabel(primaryCategories, row.primaryCategoryId)}
                         >
                           {categoryLabel(primaryCategories, row.primaryCategoryId)}
                         </td>
+                        <td className={asmScheduleListTd('code', 'font-medium text-gray-900')} title={row.valveModel}>
+                          {row.valveModel}
+                        </td>
+                        <td className={asmScheduleListTd('qty', 'text-gray-900')}>{row.quantity}</td>
                         <td
                           className={asmScheduleListTd('part')}
                           title={
@@ -968,6 +1194,7 @@ export default function AdminValveAssemblySchedulePage() {
                                   variant="outline"
                                   size="sm"
                                   className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+                                  disabled={bulkDeleting || deletingScheduleId === row.id}
                                   onClick={() => startEdit(row)}
                                 >
                                   수정
@@ -977,9 +1204,10 @@ export default function AdminValveAssemblySchedulePage() {
                                   variant="outline"
                                   size="sm"
                                   className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+                                  disabled={bulkDeleting || (deletingScheduleId != null && deletingScheduleId !== row.id)}
                                   onClick={() => void handleDelete(row)}
                                 >
-                                  삭제
+                                  {deletingScheduleId === row.id ? '…' : '삭제'}
                                 </Button>
                               </div>
                             </td>

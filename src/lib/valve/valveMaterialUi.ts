@@ -22,7 +22,7 @@ export const VALVE_MATERIAL_CATEGORY_TABLE_HEADERS: Record<ValveMaterialUiLevel,
 };
 
 export const VALVE_MATERIAL_CATEGORY_ADMIN_HELP =
-  '조립 일정과 같은 제품·구성 경로로 카테고리를 관리합니다.';
+  '왼쪽에서 제품을 고르고, 오른쪽 트리에서 하위를 추가·수정·삭제하세요. 순서는 ▲▼로 바꿉니다.';
 
 /** 2차(DB: Body, Insert…) 선택에 따라 3·4단계 폼 라벨 */
 export function valveMaterialSpecFieldLabel(secondaryDbLabel: string): string {

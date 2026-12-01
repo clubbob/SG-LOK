@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
-import { formatReceiptDateTimeLabel, formatReceiptDateTimeTableLabel } from '@/lib/dateInput';
+import { formatReceiptDateTableLabel, formatReceiptDateTimeLabel } from '@/lib/dateInput';
 import { formatDateTime24 } from '@/lib/utils';
 import { VALVE_MATERIAL_MOVEMENT_ADJUST, VALVE_MATERIAL_RECEIPTS_COLLECTION } from '@/lib/valve/valveMaterialCategory';
 import { VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
@@ -119,8 +119,8 @@ export function ValveMaterialAdjustHistorySection({
       ) : visibleRows.length === 0 ? (
         <div className="py-8 text-center text-gray-500">등록된 조정 내역이 없습니다.</div>
       ) : (
-        <div className="min-w-0 overflow-x-hidden">
-          <table className="w-full table-fixed divide-y divide-gray-200 border-collapse text-xs sm:text-sm">
+        <div className="min-w-0 overflow-x-auto">
+          <table className="w-full min-w-[1000px] table-fixed divide-y divide-gray-200 border-collapse text-xs sm:text-sm">
             <colgroup>
               {VALVE_RECEIPT_COLGROUP_ADJUST_PANEL.map((pct, i) => (
                 <col key={i} style={{ width: `${pct}%` }} />
@@ -129,7 +129,7 @@ export function ValveMaterialAdjustHistorySection({
             <thead className="bg-gray-50">
               <tr>
                 <th className={valveReceiptTh('no')}>No.</th>
-                <th className={valveReceiptTh('date')}>조정일시</th>
+                <th className={valveReceiptTh('date')}>조정일</th>
                 <th className={valveReceiptTh('product')}>{VALVE_ASSEMBLY_LIST_HEADERS.valveType}</th>
                 <th className={valveReceiptTh('body')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
                 <th className={valveReceiptThAssemblyPart()}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
@@ -154,24 +154,24 @@ export function ValveMaterialAdjustHistorySection({
                       className={valveReceiptTd('date', 'text-gray-900 whitespace-nowrap')}
                       title={formatReceiptDateTimeLabel(row.receivedOn)}
                     >
-                      {formatReceiptDateTimeTableLabel(row.receivedOn)}
+                      {formatReceiptDateTableLabel(row.receivedOn)}
                     </td>
                     <td
-                      className={valveReceiptTd('product', 'text-gray-900 truncate')}
+                      className={valveReceiptTd('product', 'text-gray-900')}
                       title={cols.valveType}
                     >
                       {cols.valveType}
                     </td>
-                    <td className={valveReceiptTd('body', 'text-gray-600 truncate')} title={cols.body}>
-                      {cols.body || '—'}
+                    <td className={valveReceiptTd('body', 'text-gray-600')} title={cols.body}>
+                      {cols.body}
                     </td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.insert || '—'}</td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.ball || '—'}</td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.stem || '—'}</td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.handle || '—'}</td>
-                    <td className={valveReceiptTdAssemblyPart('text-gray-600 truncate')}>{cols.color || '—'}</td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')}>{cols.insert}</td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')}>{cols.ball}</td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')}>{cols.stem}</td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')}>{cols.handle}</td>
+                    <td className={valveReceiptTdAssemblyPart('text-gray-600')}>{cols.color}</td>
                     <td className={valveReceiptTd('qty', 'text-gray-900 whitespace-nowrap')}>
-                      {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : '—'}
+                      {row.balanceBefore != null ? row.balanceBefore.toLocaleString() : ''}
                     </td>
                     <td
                       className={valveReceiptTd(
@@ -190,7 +190,7 @@ export function ValveMaterialAdjustHistorySection({
                         : row.balanceDelta.toLocaleString()}
                     </td>
                     <td className={valveReceiptTd('qty', 'font-medium text-blue-700 whitespace-nowrap')}>
-                      {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : '—'}
+                      {row.balanceAfter != null ? row.balanceAfter.toLocaleString() : ''}
                     </td>
                     <td className={valveReceiptTd('reason', 'text-gray-600')}>
                       <ValveAdjustReasonCell memo={row.memo} onOpen={setViewAdjustReason} />

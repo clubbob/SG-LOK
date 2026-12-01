@@ -39,6 +39,8 @@ export type ValveMaterialCategory = {
   parentId: string | null;
   sortOrder: number;
   active: boolean;
+  /** 1차 전용 — Check/Needle처럼 2차(바디·인써트…) 없음 */
+  noComposition?: boolean;
 };
 
 export const valveMaterialSelectClassName =

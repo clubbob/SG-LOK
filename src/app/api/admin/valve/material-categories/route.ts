@@ -6,6 +6,7 @@ import {
   VALVE_MATERIAL_CATEGORIES_COLLECTION,
   type ValveMaterialCategoryLevel,
 } from '@/lib/valve/valveMaterialCategory';
+import { VALVE_CATEGORY_DEFAULT_SECONDARIES_FOR_NEW_PRIMARY } from '@/lib/valve/valveMaterialCategorySeedData';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,19 @@ function categoryFromDoc(id: string, data: Record<string, unknown>) {
     parentId: typeof data.parentId === 'string' && data.parentId.trim() ? data.parentId.trim() : null,
     sortOrder: typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder) ? data.sortOrder : 0,
     active: data.active !== false,
+    noComposition: data.noComposition === true,
   };
+}
+
+function parseSortOrder(body: Record<string, unknown>): number {
+  const sortOrderRaw = body.sortOrder;
+  const sortOrder =
+    typeof sortOrderRaw === 'number' && Number.isFinite(sortOrderRaw)
+      ? sortOrderRaw
+      : typeof sortOrderRaw === 'string'
+        ? Number.parseInt(sortOrderRaw, 10)
+        : 0;
+  return Number.isFinite(sortOrder) ? sortOrder : 0;
 }
 
 export async function GET(request: NextRequest) {
@@ -59,17 +72,59 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: '카테고리 이름을 입력해 주세요.' }, { status: 400 });
   }
 
+  const parentIdRaw = body.parentId;
   const parentId =
-    typeof body.parentId === 'string' && body.parentId.trim() ? body.parentId.trim() : null;
+    parentIdRaw === null || parentIdRaw === undefined || parentIdRaw === ''
+      ? null
+      : typeof parentIdRaw === 'string' && parentIdRaw.trim()
+        ? parentIdRaw.trim()
+        : null;
 
   const db = getAdminDb();
   const col = db.collection(VALVE_MATERIAL_CATEGORIES_COLLECTION);
 
-  if (!parentId) {
-    return NextResponse.json(
-      { message: '상위 카테고리가 필요합니다. 제품·구성을 선택한 뒤 등록해 주세요.' },
-      { status: 400 }
-    );
+  if (parentId === null) {
+    const noComposition = body.noComposition === true;
+    const sortOrder = parseSortOrder(body);
+    try {
+      const docRef = await col.add({
+        level: 1,
+        label,
+        parentId: null,
+        sortOrder,
+        active: true,
+        noComposition,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      if (!noComposition) {
+        let secondarySort = 0;
+        for (const secLabel of VALVE_CATEGORY_DEFAULT_SECONDARIES_FOR_NEW_PRIMARY) {
+          await col.add({
+            level: 2,
+            label: secLabel,
+            parentId: docRef.id,
+            sortOrder: secondarySort,
+            active: true,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          secondarySort += 10;
+        }
+      }
+      return NextResponse.json({
+        id: docRef.id,
+        level: 1,
+        label,
+        parentId: null,
+        message: noComposition
+          ? '1차 제품을 등록했습니다.'
+          : '1차 제품과 기본 구성(바디·인써트·볼·스탬·핸들)을 등록했습니다.',
+      });
+    } catch (e) {
+      console.error('1차 제품 등록 오류:', e);
+      return NextResponse.json({ message: '1차 제품 등록에 실패했습니다.' }, { status: 500 });
+    }
   }
 
   const parentSnap = await col.doc(parentId).get();
@@ -85,20 +140,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: '상위 카테고리가 올바르지 않습니다.' }, { status: 400 });
   }
 
-  const sortOrderRaw = body.sortOrder;
-  const sortOrder =
-    typeof sortOrderRaw === 'number' && Number.isFinite(sortOrderRaw)
-      ? sortOrderRaw
-      : typeof sortOrderRaw === 'string'
-        ? Number.parseInt(sortOrderRaw, 10)
-        : 0;
+  const sortOrder = parseSortOrder(body);
 
   try {
     const docRef = await col.add({
       level,
       label,
       parentId,
-      sortOrder: Number.isFinite(sortOrder) ? sortOrder : 0,
+      sortOrder,
       active: true,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
@@ -140,8 +189,15 @@ export async function PATCH(request: NextRequest) {
   } else if (body.active === true) {
     updates.active = true;
   }
+  if (body.noComposition === false) {
+    updates.noComposition = false;
+  } else if (body.noComposition === true) {
+    updates.noComposition = true;
+  }
 
-  if (Object.keys(updates).length <= 1) {
+  const bootstrapComposition = body.bootstrapComposition === true;
+
+  if (Object.keys(updates).length <= 1 && !bootstrapComposition) {
     return NextResponse.json({ message: '변경할 항목이 없습니다.' }, { status: 400 });
   }
 
@@ -151,6 +207,45 @@ export async function PATCH(request: NextRequest) {
     if (!snap.exists) {
       return NextResponse.json({ message: '카테고리를 찾을 수 없습니다.' }, { status: 404 });
     }
+
+    const data = snap.data() as Record<string, unknown> | undefined;
+    const level = data?.level === 2 || data?.level === 3 || data?.level === 4 ? data.level : 1;
+
+    if (bootstrapComposition) {
+      if (level !== 1) {
+        return NextResponse.json({ message: '1차 제품에만 기본 구성을 추가할 수 있습니다.' }, { status: 400 });
+      }
+      const col = getAdminDb().collection(VALVE_MATERIAL_CATEGORIES_COLLECTION);
+      const childSnap = await col.where('parentId', '==', id).get();
+      const hasLevel2 = childSnap.docs.some((d) => {
+        const x = d.data();
+        return x.level === 2 && x.active !== false;
+      });
+      if (hasLevel2) {
+        return NextResponse.json({ message: '이미 구성이 있습니다.' }, { status: 400 });
+      }
+      let secondarySort = 0;
+      for (const secLabel of VALVE_CATEGORY_DEFAULT_SECONDARIES_FOR_NEW_PRIMARY) {
+        await col.add({
+          level: 2,
+          label: secLabel,
+          parentId: id,
+          sortOrder: secondarySort,
+          active: true,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        secondarySort += 10;
+      }
+      await ref.update({
+        noComposition: false,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return NextResponse.json({
+        message: '바디·인써트·볼·스탬·핸들 구성을 추가했습니다. 트리에서 사양을 입력하세요.',
+      });
+    }
+
     await ref.update(updates);
     return NextResponse.json({ message: '수정했습니다.' });
   } catch (e) {

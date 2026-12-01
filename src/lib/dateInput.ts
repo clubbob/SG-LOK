@@ -82,6 +82,14 @@ export function toDateTimeLocalInputValue(value: string): string {
   return t;
 }
 
+/** 입·출·조정 일 — 테이블용 (YY.MM.DD, 시간 제외) */
+export function formatReceiptDateTableLabel(value: string): string {
+  const local = toDateTimeLocalInputValue(value);
+  const m = local.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1].slice(2)}.${m[2]}.${m[3]}`;
+  return formatYmdDateTableLabel(value);
+}
+
 /** 입·출·조정 일시 — 테이블용 (YY.MM.DD HH:mm) */
 export function formatReceiptDateTimeTableLabel(value: string): string {
   const local = toDateTimeLocalInputValue(value);

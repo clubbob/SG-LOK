@@ -173,7 +173,7 @@ export function resolveCategoryCreateParent(
     return {
       parentId: null,
       blockReason:
-        '바디·인써트·볼·스탬·핸들 중 추가할 구성을 선택(콤보 클릭)하거나, 그 아래에 둘 상위 사양을 선택해 주세요.',
+        '「무엇을 추가할까요?」에서 바디·인써트·볼·스탬·핸들·색상 중 하나를 먼저 선택해 주세요.',
     };
   }
   return { parentId };
@@ -229,6 +229,71 @@ export function categoryPathAssemblyColumns(
   }
 
   return cols;
+}
+
+/** 2차(구성) DB 라벨 → 등록 분기 */
+export function assemblyBranchFromSecondaryLabel(
+  primaryLabel: string,
+  secondaryLabel: string
+): AssemblyPartBranch | null {
+  const L = assemblySecondaryLabels(primaryLabel);
+  const sec = secondaryLabel.trim();
+  if (sec === L.body) return 'body';
+  if (sec === L.ball) return 'ball';
+  if (sec === L.insert) return 'insert';
+  if (sec === L.stem) return 'stem';
+  if (sec === L.handle) return 'handle';
+  return null;
+}
+
+export type CategoryAddKind = AssemblyPartBranch | 'color';
+
+const ADD_KIND_LABEL: Record<CategoryAddKind, string> = {
+  body: VALVE_ASSEMBLY_FORM_LABELS.body,
+  insert: VALVE_ASSEMBLY_FORM_LABELS.insert,
+  ball: VALVE_ASSEMBLY_FORM_LABELS.ball,
+  stem: VALVE_ASSEMBLY_FORM_LABELS.stem,
+  handle: VALVE_ASSEMBLY_FORM_LABELS.handle,
+  color: VALVE_ASSEMBLY_FORM_LABELS.color,
+};
+
+/** 등록 시 사용자에게 보여줄 위치 설명 */
+export function describeCategoryAddTarget(
+  form: CategoryAssemblyForm,
+  items: ValveMaterialCategory[],
+  primaryLabel: string,
+  addKind: CategoryAddKind | null,
+  primarySkipsSecondary: boolean
+): string {
+  if (!form.primaryCategoryId) {
+    return `${VALVE_ASSEMBLY_FORM_LABELS.valveType}을(를) 먼저 선택하세요.`;
+  }
+  if (primarySkipsSecondary) {
+    return `「${primaryLabel}」 제품 아래에 새 항목을 추가합니다.`;
+  }
+  if (!addKind) {
+    return '추가할 구성(바디·인써트 등)을 선택하세요.';
+  }
+  const labelOf = (id: string) => (id ? items.find((c) => c.id === id)?.label ?? '' : '');
+  const parts: string[] = [primaryLabel, ADD_KIND_LABEL[addKind]];
+  if (addKind === 'color') {
+    const handle = labelOf(form.handleCategoryId);
+    if (handle) parts.push(handle);
+    return `「${parts.join(' › ')}」 아래에 색상을 추가합니다.`;
+  }
+  const fieldByKind: Record<AssemblyPartBranch, keyof CategoryAssemblyForm> = {
+    body: 'bodyCategoryId',
+    insert: 'insertCategoryId',
+    ball: 'ballCategoryId',
+    stem: 'stemCategoryId',
+    handle: 'handleCategoryId',
+  };
+  const parentSpec = labelOf(form[fieldByKind[addKind] as keyof CategoryAssemblyForm] as string);
+  if (parentSpec) {
+    parts.push(parentSpec);
+    return `「${parts.join(' › ')}」 아래에 사양을 추가합니다.`;
+  }
+  return `「${parts.join(' › ')}」에 새 사양 이름을 추가합니다. (상위 사양을 고르면 그 아래에 추가됩니다)`;
 }
 
 export function categoryFilterLevelLabel(anchor: ValveMaterialCategory | undefined): string {

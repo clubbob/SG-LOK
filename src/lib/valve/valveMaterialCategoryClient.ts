@@ -23,6 +23,7 @@ function docToCategory(id: string, data: Record<string, unknown>): ValveMaterial
     parentId: typeof data.parentId === 'string' && data.parentId.trim() ? data.parentId.trim() : null,
     sortOrder: typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder) ? data.sortOrder : 0,
     active: data.active !== false,
+    noComposition: data.noComposition === true,
   };
 }
 

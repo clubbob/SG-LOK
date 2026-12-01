@@ -5,6 +5,7 @@ import { getAdminDb } from '@/lib/firebaseAdmin';
 import {
   VALVE_ASSEMBLY_SCHEDULES_COLLECTION,
   VALVE_ASSEMBLY_REASON_ORDER,
+  parseValveAssemblyLine,
   type ValveAssemblyScheduleReason,
   type ValveAssemblyScheduleStatus,
 } from '@/lib/valve/valveAssemblySchedule';
@@ -100,6 +101,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: '수량은 1 이상의 정수로 입력해 주세요.' }, { status: 400 });
   }
 
+  const assemblyLine = parseValveAssemblyLine(body.assemblyLine);
+  if (!assemblyLine) {
+    return NextResponse.json({ message: '조립 라인을 선택해 주세요.' }, { status: 400 });
+  }
+
   const reason = parseReason(body.reason);
   if (!reason) {
     return NextResponse.json({ message: '목적을 선택해 주세요.' }, { status: 400 });
@@ -160,6 +166,7 @@ export async function POST(request: NextRequest) {
       tertiaryCategoryId: null,
       quaternaryCategoryId: null,
       quantity,
+      assemblyLine,
       completedQuantity: 0,
       plannedDateStart,
       plannedDateEnd,
@@ -315,6 +322,13 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ message: '수량은 1 이상의 정수입니다.' }, { status: 400 });
     }
     updates.quantity = quantity;
+  }
+  if (body.assemblyLine !== undefined) {
+    const assemblyLine = parseValveAssemblyLine(body.assemblyLine);
+    if (!assemblyLine) {
+      return NextResponse.json({ message: '조립 라인을 선택해 주세요.' }, { status: 400 });
+    }
+    updates.assemblyLine = assemblyLine;
   }
   if (body.bodyCategoryId !== undefined) updates.bodyCategoryId = optionalId(body.bodyCategoryId);
   if (body.ballCategoryId !== undefined) updates.ballCategoryId = optionalId(body.ballCategoryId);

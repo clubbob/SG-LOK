@@ -3,6 +3,67 @@ export const VALVE_ASSEMBLY_SCHEDULES_COLLECTION = 'valveAssemblySchedules';
 export const VALVE_ASSEMBLY_REASON_ORDER = 'order' as const;
 export const VALVE_ASSEMBLY_REASON_STOCK = 'stock' as const;
 
+export const VALVE_ASSEMBLY_LINE_1 = 'line_1' as const;
+export const VALVE_ASSEMBLY_LINE_2 = 'line_2' as const;
+export const VALVE_ASSEMBLY_LINE_3 = 'line_3' as const;
+
+export type ValveAssemblyLine =
+  | typeof VALVE_ASSEMBLY_LINE_1
+  | typeof VALVE_ASSEMBLY_LINE_2
+  | typeof VALVE_ASSEMBLY_LINE_3;
+
+export const VALVE_ASSEMBLY_LINE_LABELS: Record<ValveAssemblyLine, string> = {
+  [VALVE_ASSEMBLY_LINE_1]: '라인 1',
+  [VALVE_ASSEMBLY_LINE_2]: '라인 2',
+  [VALVE_ASSEMBLY_LINE_3]: '라인 3',
+};
+
+export const VALVE_ASSEMBLY_LINE_OPTIONS: readonly ValveAssemblyLine[] = [
+  VALVE_ASSEMBLY_LINE_1,
+  VALVE_ASSEMBLY_LINE_2,
+  VALVE_ASSEMBLY_LINE_3,
+];
+
+export function parseValveAssemblyLine(raw: unknown): ValveAssemblyLine | null {
+  if (
+    raw === VALVE_ASSEMBLY_LINE_1 ||
+    raw === VALVE_ASSEMBLY_LINE_2 ||
+    raw === VALVE_ASSEMBLY_LINE_3
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+export function valveAssemblyLineLabel(line: ValveAssemblyLine | null | undefined): string {
+  if (!line) return '';
+  return VALVE_ASSEMBLY_LINE_LABELS[line] ?? '';
+}
+
+/** 조립 계획 목록 — 종합(라인 1~3·미지정) 또는 라인별 탭 */
+export type AssemblyScheduleLineListTab = 'all' | ValveAssemblyLine;
+
+export function filterAssemblySchedulesByLineTab(
+  schedules: ValveAssemblySchedule[],
+  tab: AssemblyScheduleLineListTab
+): ValveAssemblySchedule[] {
+  if (tab === 'all') {
+    return schedules.filter(
+      (s) =>
+        s.assemblyLine === null ||
+        s.assemblyLine === VALVE_ASSEMBLY_LINE_1 ||
+        s.assemblyLine === VALVE_ASSEMBLY_LINE_2 ||
+        s.assemblyLine === VALVE_ASSEMBLY_LINE_3
+    );
+  }
+  return schedules.filter((s) => s.assemblyLine === tab);
+}
+
+export function assemblyScheduleLineListTabLabel(tab: AssemblyScheduleLineListTab): string {
+  if (tab === 'all') return '종합';
+  return VALVE_ASSEMBLY_LINE_LABELS[tab];
+}
+
 export type ValveAssemblyScheduleReason =
   | typeof VALVE_ASSEMBLY_REASON_ORDER
   | typeof VALVE_ASSEMBLY_REASON_STOCK;
@@ -33,6 +94,8 @@ export type ValveAssemblySchedule = {
   tertiaryCategoryId: string | null;
   quaternaryCategoryId: string | null;
   quantity: number;
+  /** 조립 라인 (line_1 · line_2 · line_3) */
+  assemblyLine: ValveAssemblyLine | null;
   /** 누적 완료 수량 */
   completedQuantity: number;
   plannedDateStart: string;

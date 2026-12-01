@@ -25,9 +25,9 @@ export function parseValveMaterialReceiptDocForStock(
     return null;
   }
 
-  const primaryCategory = String(data.primaryCategory ?? '').trim() || '—';
+  const primaryCategory = String(data.primaryCategory ?? '').trim();
   const primaryCategoryId = String(data.primaryCategoryId ?? '').trim();
-  if (!primaryCategoryId && primaryCategory === '—') return null;
+  if (!primaryCategoryId && (!primaryCategory || primaryCategory === '—')) return null;
 
   return {
     movementType,
@@ -115,7 +115,7 @@ export function aggregateValveMaterialStock(
         secondaryCategoryId: receipt.secondaryCategoryId,
         tertiaryCategoryId: receipt.tertiaryCategoryId,
         quaternaryCategoryId: receipt.quaternaryCategoryId,
-        primaryCategory: receipt.primaryCategory || '—',
+        primaryCategory: receipt.primaryCategory,
         secondaryCategory: receipt.secondaryCategory,
         tertiaryCategory: receipt.tertiaryCategory,
         quaternaryCategory: receipt.quaternaryCategory,

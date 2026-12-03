@@ -4,8 +4,13 @@ import {
   findSetScrewSecondaryCategory,
   isBallValveAssemblyPrimary,
   isSetScrewSecondaryDbLabel,
+  sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
+import {
+  categoryReceiptPathFromLeaf,
+  type AssemblySpecIdsInput,
+} from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import { VALVE_BALL_VALVE_SHARED_PRIMARY_LABELS } from '@/lib/valve/valveMaterialCategorySeedData';
 
 export { VALVE_BALL_VALVE_SHARED_PRIMARY_LABELS };
@@ -72,4 +77,75 @@ export function sharedBallValveSecondaryPairsForMirror(
   }
 
   return pairs;
+}
+
+/**
+ * Hex·Key 공용 구성(인써트·볼·스탬·무두볼트) — 선택 ID가 상대 제품 트리이면
+ * 동일 사양 라벨의 말단을 조립 제품(primary) 트리에서 찾음.
+ */
+export function resolveAssemblyPartLeafForSchedulePrimary(
+  categories: ValveMaterialCategory[],
+  schedulePrimaryId: string,
+  schedulePrimaryLabel: string,
+  leafId: string
+): string {
+  const id = leafId.trim();
+  if (!id || !schedulePrimaryId.trim() || !isBallValveAssemblyPrimary(schedulePrimaryLabel)) {
+    return id;
+  }
+  const path = categoryReceiptPathFromLeaf(categories, id);
+  if (!path || path.primaryCategoryId === schedulePrimaryId) {
+    return id;
+  }
+
+  const secLabel = path.secondaryCategory.trim();
+  if (!isSharedBallValveTertiaryMirrorSecondary(secLabel)) {
+    return id;
+  }
+
+  const targetSec = findSharedMirrorSecondaryCategory(categories, schedulePrimaryId, secLabel);
+  if (!targetSec) return id;
+
+  const tertiaryLabel = path.tertiaryCategory.trim();
+  const tertiary = sortedChildren(categories, targetSec.id)
+    .filter((c) => c.level === 3)
+    .find((c) => c.label.trim() === tertiaryLabel);
+  if (!tertiary) return id;
+
+  const quatLabel = path.quaternaryCategory.trim();
+  if (quatLabel) {
+    const quaternary = sortedChildren(categories, tertiary.id)
+      .filter((c) => c.level === 4)
+      .find((c) => c.label.trim() === quatLabel);
+    return quaternary?.id ?? id;
+  }
+  return tertiary.id;
+}
+
+export function remapAssemblySpecIdsForSchedulePrimary(
+  categories: ValveMaterialCategory[],
+  schedulePrimaryId: string,
+  schedulePrimaryLabel: string,
+  spec: AssemblySpecIdsInput
+): AssemblySpecIdsInput {
+  const remap = (raw: string | null | undefined): string | null | undefined => {
+    if (raw == null) return raw;
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    if (!id) return raw;
+    return resolveAssemblyPartLeafForSchedulePrimary(
+      categories,
+      schedulePrimaryId,
+      schedulePrimaryLabel,
+      id
+    );
+  };
+  return {
+    bodyCategoryId: remap(spec.bodyCategoryId) ?? spec.bodyCategoryId,
+    ballCategoryId: remap(spec.ballCategoryId) ?? spec.ballCategoryId,
+    insertCategoryId: remap(spec.insertCategoryId) ?? spec.insertCategoryId,
+    stemCategoryId: remap(spec.stemCategoryId) ?? spec.stemCategoryId,
+    moodBoltCategoryId: remap(spec.moodBoltCategoryId) ?? spec.moodBoltCategoryId,
+    handleCategoryId: spec.handleCategoryId,
+    handleColorCategoryId: spec.handleColorCategoryId,
+  };
 }

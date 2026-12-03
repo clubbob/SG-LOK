@@ -16,6 +16,7 @@ import {
   VALVE_MATERIAL_STOCK_BALANCES_COLLECTION,
   type ValveMaterialCategory,
 } from '@/lib/valve/valveMaterialCategory';
+import { resolveAssemblyPartLeafForSchedulePrimary } from '@/lib/valve/valveMaterialBallValveShared';
 import {
   buildPathKeyFromReceipt,
   receiptForStockFromSubmit,
@@ -97,7 +98,7 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
   db: Firestore,
   src: AssemblyScheduleOutboundSource,
   categories: ValveMaterialCategory[],
-  options?: { skipLeafIds?: ReadonlySet<string> }
+  options?: { skipLeafIds?: ReadonlySet<string>; skipPartOrders?: ReadonlySet<number> }
 ): number {
   const parts = assemblyScheduleOutboundParts(src);
   if (parts.length === 0) {
@@ -128,8 +129,20 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
 
   let written = 0;
   for (const { leafId, assemblyPartOrder } of parts) {
-    if (options?.skipLeafIds?.has(leafId)) continue;
-    const path = categoryReceiptPathFromLeaf(categories, leafId);
+    const resolvedLeafId = resolveAssemblyPartLeafForSchedulePrimary(
+      categories,
+      src.primaryCategoryId,
+      primaryLabel,
+      leafId
+    );
+    if (options?.skipPartOrders?.has(assemblyPartOrder)) continue;
+    if (
+      options?.skipLeafIds?.has(leafId) ||
+      (options?.skipLeafIds && options.skipLeafIds.has(resolvedLeafId))
+    ) {
+      continue;
+    }
+    const path = categoryReceiptPathFromLeaf(categories, resolvedLeafId);
     if (!path) continue;
 
     const meta = stockMetaFromPath(path);

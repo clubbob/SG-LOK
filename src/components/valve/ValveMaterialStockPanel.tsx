@@ -79,10 +79,9 @@ import {
 } from '@/lib/valve/valveMaterialStockBalance';
 import {
   balanceDocIdForStockRow,
-  receiptDocMatchesStockRow,
+  deleteValveMaterialStockRowsClient,
   stockBalanceWritePayloadFromRow,
 } from '@/lib/valve/valveMaterialStockRowMaintenance';
-import { commitValveMaterialReceiptDeletes } from '@/lib/valve/valveMaterialReceiptStockSync';
 import { downloadValveMaterialStockXlsx } from '@/lib/valve/valveMaterialStockExport';
 import { toLocalDateTimeInputValue } from '@/lib/dateInput';
 import { ValveMaterialAdjustHistorySection } from '@/components/valve/ValveMaterialAdjustHistorySection';
@@ -312,29 +311,6 @@ export function ValveMaterialStockPanel({
     }
   };
 
-  const deleteStockRowOnServer = async (row: ValveMaterialStockRow): Promise<number> => {
-    const balanceRef = doc(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION, balanceDocIdForStockRow(row));
-    const receiptSnap = await getDocs(collection(db, VALVE_MATERIAL_RECEIPTS_COLLECTION));
-    const matching = receiptSnap.docs.filter((d) =>
-      receiptDocMatchesStockRow(d.data() as Record<string, unknown>, row)
-    );
-
-    if (matching.length === 0) {
-      const batch = writeBatch(db);
-      batch.delete(balanceRef);
-      await batch.commit();
-    } else {
-      const receiptIds = matching.map((d) => d.id);
-      const CHUNK = 400;
-      for (let i = 0; i < receiptIds.length; i += CHUNK) {
-        await commitValveMaterialReceiptDeletes(db, receiptIds.slice(i, i + CHUNK));
-      }
-      const batch = writeBatch(db);
-      batch.delete(balanceRef);
-      await batch.commit();
-    }
-    return matching.length;
-  };
 
   const toggleStockRowSelected = (key: string, checked: boolean) => {
     setSelectedStockKeys((prev) => {
@@ -372,7 +348,7 @@ export function ValveMaterialStockPanel({
     setDeletingStockKey(row.key);
     try {
       await ensureFirebaseAuthForAdmin();
-      const receiptCount = await deleteStockRowOnServer(row);
+      const { receiptCount } = await deleteValveMaterialStockRowsClient(db, [row]);
       setSelectedStockKeys((prev) => {
         if (!prev.has(row.key)) return prev;
         const next = new Set(prev);
@@ -411,25 +387,27 @@ export function ValveMaterialStockPanel({
     setBulkStockDeleting(true);
     try {
       await ensureFirebaseAuthForAdmin();
-      let deleted = 0;
-      let totalReceipts = 0;
+      const rowsToDelete: ValveMaterialStockRow[] = [];
       for (const key of keys) {
         const row =
           filteredStockRows.find((r) => r.key === key) ??
           sortedStockRows.find((r) => r.key === key) ??
           stockRows.find((r) => r.key === key);
-        if (!row) continue;
-        const receiptCount = await deleteStockRowOnServer(row);
-        deleted += 1;
-        totalReceipts += receiptCount;
+        if (row) rowsToDelete.push(row);
       }
+      const { deletedRows: deleted, receiptCount: totalReceipts } =
+        await deleteValveMaterialStockRowsClient(db, rowsToDelete);
       setSelectedStockKeys(new Set());
       const skipped = keys.length - deleted;
       setStockFeedback({
         type: 'success',
         text: `선택한 재고 품목 ${deleted}건을 삭제했습니다.${
           totalReceipts > 0 ? ` (연결 내역 ${totalReceipts}건)` : ''
-        }${skipped > 0 ? ` (선택 ${keys.length}건 중 ${skipped}건은 목록에서 찾지 못했습니다)` : ''}`,
+        }${skipped > 0 ? ` (선택 ${keys.length}건 중 ${skipped}건은 목록에서 찾지 못했습니다)` : ''}${
+          deleted > 0
+            ? ' 조립 계획이 남아 있으면 새로 등록·수정 시 해당 자재 출고가 다시 생길 수 있습니다. 완전히 제거하려면 조립 계획도 삭제하세요.'
+            : ''
+        }`,
       });
       await refreshStockRef.current?.();
     } catch (e) {
@@ -1149,7 +1127,9 @@ export function ValveMaterialStockPanel({
                   <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>부품</th>
                   <th className={`${VALVE_RECEIPT_TABLE_TH} text-left`}>사양</th>
                   <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>입고</th>
-                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>출고</th>
+                  <th className={`${VALVE_RECEIPT_TABLE_TH} text-right whitespace-normal leading-snug`}>
+                    출고 (조립계획 포함)
+                  </th>
                   <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>조정합계</th>
                   <th className={`${VALVE_RECEIPT_TABLE_TH} text-right`}>현재고</th>
                   {forAdmin && <th className={`${VALVE_RECEIPT_TABLE_TH} text-center`}>관리</th>}

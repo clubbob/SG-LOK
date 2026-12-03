@@ -70,10 +70,19 @@ export const VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP_COMPACT: readonly number[] = 
   2, 3, 6.5, 3.5, 4, 10, 12, 4.5, 22, 5, 5, 5.5, 5.5, 7.5,
 ];
 
-/** 조립 계획 등록 목록 — 자재별 사양 열 (선택·수량·7부품·일정·비고·관리) */
+/**
+ * 조립 계획 등록 목록 — 1행·자재별 사양 (table-fixed 100%, 가로 스크롤 없음)
+ * 선택·No·목적·수량·볼·스탬·색·비고·관리 ↓ / 제품코드·바디·인써트·핸들 ↑
+ */
 export const VALVE_ASSEMBLY_SCHEDULE_REGISTER_LIST_COLGROUP_SPEC_SPLIT: readonly number[] = [
-  2, 2, 5, 3, 4, 9, 11, 4, 4.5, 4.5, 4, 4, 4.8, 4.5, 5, 4.8, 4.8, 2, 11.5,
+  2, 2, 5, 3, 4.5, 6.5, 11, 4, 7, 7, 3, 3.5, 4.5, 7, 3.5, 5.5, 5.5, 3, 12,
 ];
+
+export const VALVE_TABLE_SHELL_ASM_SCHEDULE_REGISTER =
+  'min-w-0 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm';
+
+export const VALVE_ASSEMBLY_SCHEDULE_REGISTER_TABLE_CLASS =
+  'w-full table-fixed border-collapse text-sm';
 
 /** 조립 계획 현황 (관리자: 선택 + 제품·제품코드·사양 1열) */
 export const VALVE_ASSEMBLY_SCHEDULE_STATUS_COLGROUP_COMPACT: readonly number[] = [
@@ -146,7 +155,7 @@ const ASM_SCHEDULE_CELL_ALIGN: Record<AsmScheduleListCol, string> = {
   reason: 'text-center whitespace-nowrap',
   customer: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   code: VALVE_TABLE_CELL_PRODUCT_CODE,
-  qty: 'text-right tabular-nums whitespace-nowrap',
+  qty: 'text-right tabular-nums whitespace-nowrap overflow-hidden',
   product: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   part: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
   spec: `text-left ${VALVE_TABLE_CELL_ONE_LINE}`,
@@ -163,6 +172,65 @@ export function asmScheduleListTh(col: AsmScheduleListCol, extra = ''): string {
 
 export function asmScheduleListTd(col: AsmScheduleListCol, extra = ''): string {
   return [VALVE_RECEIPT_TABLE_TD, ASM_SCHEDULE_CELL_ALIGN[col], extra].filter(Boolean).join(' ');
+}
+
+const VALVE_TABLE_CELL_ASM_REGISTER_PART =
+  'min-w-0 text-left break-words whitespace-normal leading-snug';
+
+/** 조립 계획 등록 목록 — 1행 전체 열, 부품 사양 줄바꿈 (table-fixed 셀 겹침 방지) */
+export const ASM_SCHEDULE_REGISTER_TABLE_TH =
+  'px-1 py-2 font-medium text-gray-700 text-[11px] sm:text-xs align-top max-w-0 overflow-hidden';
+export const ASM_SCHEDULE_REGISTER_TABLE_TD =
+  'px-1 py-1.5 text-[11px] sm:text-xs align-top max-w-0 overflow-hidden';
+
+export const VALVE_ASM_REGISTER_CELL_INNER = 'block min-w-0 max-w-full overflow-hidden';
+
+const ASM_SCHEDULE_REGISTER_TH_ALIGN: Record<AsmScheduleListCol, string> = {
+  select: 'text-center',
+  no: 'text-center tabular-nums',
+  registered: 'text-center tabular-nums whitespace-nowrap',
+  reason: 'text-center whitespace-nowrap',
+  customer: 'text-left whitespace-normal leading-snug',
+  code: 'text-left whitespace-normal leading-snug font-medium',
+  qty: 'text-right tabular-nums whitespace-nowrap overflow-hidden',
+  product: 'text-left whitespace-normal leading-snug',
+  part: 'text-center whitespace-normal leading-snug',
+  spec: 'text-center whitespace-normal leading-snug',
+  handlePart: 'text-center whitespace-normal leading-snug',
+  date: 'text-center tabular-nums whitespace-nowrap px-0.5',
+  dateEnd: 'text-center tabular-nums whitespace-nowrap px-0.5',
+  memo: 'text-center whitespace-nowrap px-0.5',
+  actions: 'text-center whitespace-nowrap px-0.5',
+};
+
+const ASM_SCHEDULE_REGISTER_TD_ALIGN: Record<AsmScheduleListCol, string> = {
+  select: 'text-center',
+  no: 'text-center tabular-nums',
+  registered: 'text-center tabular-nums whitespace-nowrap',
+  reason: 'text-center whitespace-nowrap',
+  customer: 'text-left break-words whitespace-normal leading-snug',
+  code: VALVE_TABLE_CELL_PRODUCT_CODE,
+  qty: 'text-right tabular-nums whitespace-nowrap overflow-hidden',
+  product: 'text-left break-words whitespace-normal leading-snug',
+  part: VALVE_TABLE_CELL_ASM_REGISTER_PART,
+  spec: VALVE_TABLE_CELL_ASM_REGISTER_PART,
+  handlePart: VALVE_TABLE_CELL_ASM_REGISTER_PART,
+  date: 'text-center tabular-nums whitespace-nowrap text-[10px] sm:text-xs px-0.5',
+  dateEnd: 'text-center tabular-nums whitespace-nowrap text-[10px] sm:text-xs px-0.5',
+  memo: 'text-center whitespace-nowrap px-0.5',
+  actions: 'text-center whitespace-nowrap px-0.5',
+};
+
+export function asmScheduleRegisterListTh(col: AsmScheduleListCol, extra = ''): string {
+  return [ASM_SCHEDULE_REGISTER_TABLE_TH, ASM_SCHEDULE_REGISTER_TH_ALIGN[col], extra]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function asmScheduleRegisterListTd(col: AsmScheduleListCol, extra = ''): string {
+  return [ASM_SCHEDULE_REGISTER_TABLE_TD, ASM_SCHEDULE_REGISTER_TD_ALIGN[col], extra]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** 조립 계획 현황 전용 — 헤더·셀 글자 크기·간격 통일 */

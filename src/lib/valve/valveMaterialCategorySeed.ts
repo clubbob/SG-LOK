@@ -25,6 +25,11 @@ import {
   valveCategoryPathKey,
 } from '@/lib/valve/valveMaterialCategorySeedData';
 
+/** «04 Lok»처럼 Key 없는 3차 (키 바디 전용) */
+function isPlainLokWithoutKeyLabel(label: string): boolean {
+  return /^\d{2} Lok$/.test(label.trim());
+}
+
 function parseCategoryLevel(raw: unknown): 1 | 2 | 3 | 4 {
   if (raw === 2 || raw === 3 || raw === 4) return raw;
   return 1;
@@ -277,6 +282,53 @@ export async function mergeValveMaterialTertiariesFromSeed(): Promise<{ added: n
   }
 
   return { added };
+}
+
+/**
+ * Key Body 3차 — 시드는 Lok Key 만. 기존 «NN Lok» 항목은 비활성(목록·선택에서 제외).
+ */
+export async function syncValveMaterialKeyBodyTertiariesToSeed(): Promise<{ deactivated: number }> {
+  const db = getAdminDb();
+  const col = db.collection(VALVE_MATERIAL_CATEGORIES_COLLECTION);
+  const snap = await col.get();
+
+  const primaryById = new Map<string, string>();
+  let keyBodyParentId: string | null = null;
+
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    const label = String(data.label ?? '').trim();
+    if (!label || parseCategoryLevel(data.level) !== 1) continue;
+    primaryById.set(doc.id, label);
+  }
+
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (parseCategoryLevel(data.level) !== 2 || data.active === false) continue;
+    const parentId = typeof data.parentId === 'string' ? data.parentId : null;
+    const label = String(data.label ?? '').trim();
+    if (!parentId || label !== 'Key Body') continue;
+    const primaryLabel = primaryById.get(parentId);
+    if (primaryLabel === 'Key Ball Valve') {
+      keyBodyParentId = doc.id;
+    }
+  }
+
+  if (!keyBodyParentId) return { deactivated: 0 };
+
+  let deactivated = 0;
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (parseCategoryLevel(data.level) !== 3 || data.active === false) continue;
+    const parentId = typeof data.parentId === 'string' ? data.parentId : null;
+    if (parentId !== keyBodyParentId) continue;
+    const label = String(data.label ?? '').trim();
+    if (!isPlainLokWithoutKeyLabel(label)) continue;
+    await doc.ref.update({ active: false, updatedAt: FieldValue.serverTimestamp() });
+    deactivated += 1;
+  }
+
+  return { deactivated };
 }
 
 /** 2차: 시드에 없는 항목은 비활성화(목록에서 숨김) */

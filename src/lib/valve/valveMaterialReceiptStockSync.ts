@@ -97,12 +97,18 @@ export function writeBalancePlanToBatch(batch: WriteBatch, plan: Map<string, Bal
 /** 입·출·조정 전표 삭제 + 재고 잔고 문서 동기화 (0이면 잔고 문서 삭제) */
 export async function commitValveMaterialReceiptDeletes(
   db: Firestore,
-  receiptIds: string[]
+  receiptIds: string[],
+  options?: { preloadedById?: ReadonlyMap<string, Record<string, unknown>> }
 ): Promise<{ deletedReceiptCount: number; skippedMissing: number }> {
   const loaded: { id: string; data: Record<string, unknown> }[] = [];
   let skippedMissing = 0;
 
   for (const receiptId of receiptIds) {
+    const cached = options?.preloadedById?.get(receiptId);
+    if (cached) {
+      loaded.push({ id: receiptId, data: cached });
+      continue;
+    }
     const receiptRef = doc(db, VALVE_MATERIAL_RECEIPTS_COLLECTION, receiptId);
     const snap = await getDoc(receiptRef);
     if (!snap.exists()) {

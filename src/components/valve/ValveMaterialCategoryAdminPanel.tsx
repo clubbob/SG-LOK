@@ -848,7 +848,13 @@ function CategoryTableRows({
   const canAdd = categoryCanHaveChild(node);
 
   const childLevelHint =
-    node.level === 2 ? '사양 이름 (예: 04 Lok)' : node.level === 3 ? '색상·세부 이름 (예: Blue)' : '';
+    node.level === 2
+      ? node.label.trim() === 'Key Body'
+        ? '사양 이름 (예: 04 Lok Key)'
+        : '사양 이름 (예: 04 Lok)'
+      : node.level === 3
+        ? '색상·세부 이름 (예: Blue)'
+        : '';
 
   const isCompositionRow = node.level === 2;
   const namePad = isCompositionRow ? 0 : 8 + Math.max(0, depth - 1) * 14;

@@ -15,8 +15,12 @@ import {
   loadAllValveMaterialCategories,
 } from '@/lib/valve/valveAssemblyScheduleMaterialOutbound';
 import { deleteAssemblyScheduleFully } from '@/lib/valve/valveAssemblyScheduleDelete';
-import { syncAssemblyScheduleMaterialOutbounds } from '@/lib/valve/valveAssemblyScheduleOutboundSync';
+import {
+  resolveBallValveAssemblySpecForOutbound,
+  syncAssemblyScheduleMaterialOutbounds,
+} from '@/lib/valve/valveAssemblyScheduleOutboundSync';
 import { validateAssemblyScheduleMaterialOutbound } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import { isBallValveAssemblyPrimary } from '@/lib/valve/valveAssemblySpec';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import { parseValveAssemblyScheduleDoc } from '@/lib/valve/valveAssemblyScheduleClient';
 
@@ -141,21 +145,40 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: '목적이 주문인 경우 고객사를 입력해 주세요.' }, { status: 400 });
   }
 
-  const bodyCategoryId = optionalId(body.bodyCategoryId);
-  const ballCategoryId = optionalId(body.ballCategoryId);
-  const insertCategoryId = optionalId(body.insertCategoryId);
-  const stemCategoryId = optionalId(body.stemCategoryId);
-  const moodBoltCategoryId = optionalId(body.moodBoltCategoryId);
-  const handleCategoryId = optionalId(body.handleCategoryId);
-  const handleColorCategoryId = optionalId(body.handleColorCategoryId);
-
   try {
     const db = getAdminDb();
     const categories = await loadAllValveMaterialCategories(db);
     const primaryRow = categories.find((c) => c.id === primaryCategoryId);
+    const primaryLabel = primaryRow?.label.trim() ?? '';
     const primarySkipsSecondary = primaryRow
       ? valveMaterialPrimarySkipsSecondary(primaryRow.label)
       : false;
+
+    const specBefore = {
+      bodyCategoryId: optionalId(body.bodyCategoryId),
+      ballCategoryId: optionalId(body.ballCategoryId),
+      insertCategoryId: optionalId(body.insertCategoryId),
+      stemCategoryId: optionalId(body.stemCategoryId),
+      moodBoltCategoryId: optionalId(body.moodBoltCategoryId),
+      handleCategoryId: optionalId(body.handleCategoryId),
+      handleColorCategoryId: optionalId(body.handleColorCategoryId),
+    };
+    const specResolved =
+      primarySkipsSecondary || !isBallValveAssemblyPrimary(primaryLabel)
+        ? specBefore
+        : resolveBallValveAssemblySpecForOutbound(
+            categories,
+            primaryCategoryId,
+            primaryLabel,
+            specBefore
+          );
+    const bodyCategoryId = specResolved.bodyCategoryId;
+    const ballCategoryId = specResolved.ballCategoryId;
+    const insertCategoryId = specResolved.insertCategoryId;
+    const stemCategoryId = specResolved.stemCategoryId;
+    const moodBoltCategoryId = specResolved.moodBoltCategoryId;
+    const handleCategoryId = specResolved.handleCategoryId;
+    const handleColorCategoryId = specResolved.handleColorCategoryId;
 
     if (!primarySkipsSecondary) {
       const outboundCheck = validateAssemblyScheduleMaterialOutbound(
@@ -168,7 +191,8 @@ export async function POST(request: NextRequest) {
           handleCategoryId,
           handleColorCategoryId,
         },
-        categories
+        categories,
+        { primaryCategoryId }
       );
       if (!outboundCheck.ok) {
         return NextResponse.json({ message: outboundCheck.message }, { status: 400 });
@@ -253,6 +277,15 @@ export async function POST(request: NextRequest) {
       }
     }
     await batch.commit();
+
+    if (!primarySkipsSecondary) {
+      const createdSnap = await scheduleRef.get();
+      const createdSchedule = parseValveAssemblyScheduleDoc(
+        scheduleRef.id,
+        (createdSnap.data() ?? {}) as Record<string, unknown>
+      );
+      await syncAssemblyScheduleMaterialOutbounds(db, createdSchedule, categories, admin.uid);
+    }
 
     return NextResponse.json({ id: scheduleRef.id, message: '조립 일정을 등록했습니다.' });
   } catch (e) {
@@ -431,7 +464,7 @@ export async function PATCH(request: NextRequest) {
       : false;
 
     if (updates.active !== false && !primarySkipsSecondary) {
-      const mergedSpec = {
+      const mergedSpecRaw = {
         bodyCategoryId:
           updates.bodyCategoryId !== undefined
             ? optionalId(updates.bodyCategoryId)
@@ -461,7 +494,33 @@ export async function PATCH(request: NextRequest) {
             ? optionalId(updates.handleColorCategoryId)
             : optionalId(existing.handleColorCategoryId),
       };
-      const specCheck = validateAssemblyScheduleMaterialOutbound(mergedSpec, categories);
+      const primaryLabelForPatch = primaryRow?.label.trim() ?? '';
+      const mergedSpec =
+        isBallValveAssemblyPrimary(primaryLabelForPatch) && primaryCategoryId
+          ? resolveBallValveAssemblySpecForOutbound(
+              categories,
+              primaryCategoryId,
+              primaryLabelForPatch,
+              mergedSpecRaw
+            )
+          : mergedSpecRaw;
+      if (isBallValveAssemblyPrimary(primaryLabelForPatch)) {
+        if (mergedSpec.moodBoltCategoryId && mergedSpec.moodBoltCategoryId !== mergedSpecRaw.moodBoltCategoryId) {
+          updates.moodBoltCategoryId = mergedSpec.moodBoltCategoryId;
+        }
+        if (mergedSpec.handleCategoryId && mergedSpec.handleCategoryId !== mergedSpecRaw.handleCategoryId) {
+          updates.handleCategoryId = mergedSpec.handleCategoryId;
+        }
+        if (
+          mergedSpec.handleColorCategoryId &&
+          mergedSpec.handleColorCategoryId !== mergedSpecRaw.handleColorCategoryId
+        ) {
+          updates.handleColorCategoryId = mergedSpec.handleColorCategoryId;
+        }
+      }
+      const specCheck = validateAssemblyScheduleMaterialOutbound(mergedSpec, categories, {
+        primaryCategoryId,
+      });
       if (!specCheck.ok) {
         return NextResponse.json({ message: specCheck.message }, { status: 400 });
       }

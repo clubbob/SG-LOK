@@ -540,7 +540,8 @@ export function validateCategoryAssemblyMultiReceiptSubmit(
 /** 조립 일정 등록 시 구성품 출고 — 입고·재고와 동일 4경로(핸들+색상 1경로) */
 export function validateAssemblyScheduleMaterialOutbound(
   spec: AssemblySpecIdsInput,
-  categories: ValveMaterialCategory[]
+  categories: ValveMaterialCategory[],
+  options?: { primaryCategoryId?: string }
 ): { ok: true; parts: ReturnType<typeof assemblySpecReceiptParts> } | { ok: false; message: string } {
   const body = typeof spec.bodyCategoryId === 'string' ? spec.bodyCategoryId.trim() : '';
   const ball = typeof spec.ballCategoryId === 'string' ? spec.ballCategoryId.trim() : '';
@@ -594,9 +595,22 @@ export function validateAssemblyScheduleMaterialOutbound(
       message: `조립 출고에 필요한 구성 경로(${expectedPartCount}종)를 확인하지 못했습니다.`,
     };
   }
+  const primaryCategoryId = options?.primaryCategoryId?.trim() ?? '';
+  const primaryLabel =
+    primaryCategoryId ? categories.find((c) => c.id === primaryCategoryId)?.label.trim() ?? '' : '';
+
   for (const { leafId } of parts) {
-    if (!categoryReceiptPathFromLeaf(categories, leafId)) {
+    const path = categoryReceiptPathFromLeaf(categories, leafId);
+    if (!path) {
       return { ok: false, message: '선택한 구성의 재고 경로를 확인하지 못했습니다.' };
+    }
+    if (primaryCategoryId && path.primaryCategoryId !== primaryCategoryId) {
+      return {
+        ok: false,
+        message: primaryLabel
+          ? `선택한 구성이 「${primaryLabel}」 제품 트리와 맞지 않습니다. 같은 제품(Valve) 아래 바디·볼·무두볼트·핸들을 다시 선택해 주세요.`
+          : '선택한 구성이 조립 제품과 다른 제품 트리에 있습니다. 사양을 다시 선택해 주세요.',
+      };
     }
   }
   return { ok: true, parts };

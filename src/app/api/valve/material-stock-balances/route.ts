@@ -4,7 +4,6 @@ import { getAdminDb } from '@/lib/firebaseAdmin';
 import { VALVE_MATERIAL_STOCK_BALANCES_COLLECTION } from '@/lib/valve/valveMaterialCategory';
 import { parseValveMaterialStockBalanceDoc } from '@/lib/valve/valveMaterialStockBalance';
 import type { ValveMaterialStockRow } from '@/lib/valve/valveMaterialStock';
-
 export const dynamic = 'force-dynamic';
 
 /** 로그인 사용자 자재 재고 집계 조회 (관리자 화면과 동일 DB 원본) */

@@ -10,6 +10,8 @@ import {
   assemblySecondaryLabels,
   assemblyTertiaryOptions,
   findSecondaryCategory,
+  inferMissingBallValveAssemblyCategoryIds,
+  isBallValveAssemblyPrimary,
   sortedChildren,
 } from '@/lib/valve/valveAssemblySpec';
 import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
@@ -28,11 +30,12 @@ import {
 import { assemblyScheduleSpecPartCells } from '@/lib/valve/valveMaterialStock';
 import {
   VALVE_ASSEMBLY_SCHEDULE_REGISTER_LIST_COLGROUP_SPEC_SPLIT,
-  VALVE_ASSEMBLY_SCHEDULE_STATUS_TABLE_CLASS,
-  VALVE_TABLE_SHELL_ASM_SCHEDULE_STATUS,
+  VALVE_ASSEMBLY_SCHEDULE_REGISTER_TABLE_CLASS,
+  VALVE_TABLE_SHELL_ASM_SCHEDULE_REGISTER,
+  VALVE_ASM_REGISTER_CELL_INNER,
   VALVE_TABLE_THEAD,
-  asmScheduleListTd,
-  asmScheduleListTh,
+  asmScheduleRegisterListTd,
+  asmScheduleRegisterListTh,
 } from '@/lib/valve/valveMaterialReceiptHistoryTableClasses';
 import { VALVE_ASSEMBLY_FORM_LABELS, VALVE_ASSEMBLY_LIST_HEADERS } from '@/lib/valve/valveProductComposition';
 import { subscribeAllValveAssemblySchedules } from '@/lib/valve/valveAssemblyScheduleClient';
@@ -118,6 +121,15 @@ function formatCreatedDateCompact(ms: number): string {
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${yy}.${mm}.${dd}`;
+}
+
+/** 조립 일정 YYYY-MM-DD → yy.mm.dd (목록 열 너비·겹침 방지) */
+function formatPlannedDateCompact(iso: string): string {
+  const s = iso.trim();
+  if (!s) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return `${m[1].slice(-2)}.${m[2]}.${m[3]}`;
+  return s.length > 8 ? s.slice(2).replace(/-/g, '.') : s;
 }
 
 function legacySpecLabel(
@@ -435,7 +447,8 @@ export default function AdminValveAssemblySchedulePage() {
           handleCategoryId: form.handleCategoryId,
           handleColorCategoryId: form.handleColorCategoryId,
         },
-        allCategories
+        allCategories,
+        { primaryCategoryId: form.primaryCategoryId }
       );
       if (!specCheck.ok) {
         setError(specCheck.message);
@@ -853,7 +866,37 @@ export default function AdminValveAssemblySchedulePage() {
                     <select
                       id="asm-stem"
                       value={form.stemCategoryId}
-                      onChange={(e) => setForm((p) => ({ ...p, stemCategoryId: e.target.value }))}
+                      onChange={(e) => {
+                        const stemCategoryId = e.target.value;
+                        setForm((p) => {
+                          const next = { ...p, stemCategoryId };
+                          if (
+                            !stemCategoryId ||
+                            !p.primaryCategoryId ||
+                            !isBallValveAssemblyPrimary(primaryLabel)
+                          ) {
+                            return next;
+                          }
+                          const inferred = inferMissingBallValveAssemblyCategoryIds(
+                            {
+                              primaryCategoryId: p.primaryCategoryId,
+                              stemCategoryId,
+                              moodBoltCategoryId: p.moodBoltCategoryId || null,
+                              handleCategoryId: p.handleCategoryId || null,
+                              handleColorCategoryId: p.handleColorCategoryId || null,
+                            },
+                            allCategories,
+                            primaryLabel
+                          );
+                          return {
+                            ...next,
+                            moodBoltCategoryId: p.moodBoltCategoryId || inferred.moodBoltCategoryId || '',
+                            handleCategoryId: p.handleCategoryId || inferred.handleCategoryId || '',
+                            handleColorCategoryId:
+                              p.handleColorCategoryId || inferred.handleColorCategoryId || '',
+                          };
+                        });
+                      }}
                       className={valveMaterialSelectClassName}
                       disabled={Boolean(editingId) || !form.primaryCategoryId}
                     >
@@ -880,7 +923,7 @@ export default function AdminValveAssemblySchedulePage() {
                       value={form.moodBoltCategoryId}
                       onChange={(e) => setForm((p) => ({ ...p, moodBoltCategoryId: e.target.value }))}
                       className={valveMaterialSelectClassName}
-                      disabled={Boolean(editingId) || !form.primaryCategoryId}
+                      disabled={!form.primaryCategoryId}
                     >
                       <option value="">
                         {!form.primaryCategoryId
@@ -905,7 +948,7 @@ export default function AdminValveAssemblySchedulePage() {
                       value={form.handleCategoryId}
                       onChange={(e) => handleHandleChange(e.target.value)}
                       className={valveMaterialSelectClassName}
-                      disabled={Boolean(editingId) || !form.primaryCategoryId}
+                      disabled={!form.primaryCategoryId}
                     >
                       <option value="">
                         {!form.primaryCategoryId
@@ -933,7 +976,7 @@ export default function AdminValveAssemblySchedulePage() {
                       value={form.handleColorCategoryId}
                       onChange={(e) => setForm((p) => ({ ...p, handleColorCategoryId: e.target.value }))}
                       className={valveMaterialSelectClassName}
-                      disabled={Boolean(editingId) || !form.primaryCategoryId || !form.handleCategoryId}
+                      disabled={!form.primaryCategoryId || !form.handleCategoryId}
                     >
                       <option value="">
                         {!form.primaryCategoryId
@@ -1078,8 +1121,8 @@ export default function AdminValveAssemblySchedulePage() {
               : `${assemblyScheduleLineListTabLabel(listLineTab)}에 등록된 조립 계획이 없습니다.`}
           </p>
         ) : (
-          <div className={VALVE_TABLE_SHELL_ASM_SCHEDULE_STATUS}>
-              <table className={VALVE_ASSEMBLY_SCHEDULE_STATUS_TABLE_CLASS}>
+          <div className={VALVE_TABLE_SHELL_ASM_SCHEDULE_REGISTER}>
+              <table className={VALVE_ASSEMBLY_SCHEDULE_REGISTER_TABLE_CLASS}>
                 <colgroup>
                   {VALVE_ASSEMBLY_SCHEDULE_REGISTER_LIST_COLGROUP_SPEC_SPLIT.map((pct, i) => (
                     <col key={i} style={{ width: `${pct}%` }} />
@@ -1087,7 +1130,7 @@ export default function AdminValveAssemblySchedulePage() {
                 </colgroup>
                 <thead className={VALVE_TABLE_THEAD}>
                   <tr>
-                    <th className={asmScheduleListTh('select')}>
+                    <th className={asmScheduleRegisterListTh('select')}>
                       <span className="sr-only">선택</span>
                       <input
                         type="checkbox"
@@ -1101,26 +1144,40 @@ export default function AdminValveAssemblySchedulePage() {
                         aria-label="목록 전체 선택"
                       />
                     </th>
-                    <th className={asmScheduleListTh('no')}>No.</th>
-                    <th className={asmScheduleListTh('registered')}>등록일</th>
-                    <th className={asmScheduleListTh('reason')}>목적</th>
-                    <th className={asmScheduleListTh('customer')}>고객사</th>
-                    <th className={asmScheduleListTh('product')}>
+                    <th className={asmScheduleRegisterListTh('no')}>No.</th>
+                    <th className={asmScheduleRegisterListTh('registered')}>등록일</th>
+                    <th className={asmScheduleRegisterListTh('reason')}>목적</th>
+                    <th className={asmScheduleRegisterListTh('customer')}>고객사</th>
+                    <th className={asmScheduleRegisterListTh('product')}>
                       {VALVE_ASSEMBLY_LIST_HEADERS.valveType}
                     </th>
-                    <th className={asmScheduleListTh('code')}>제품 코드</th>
-                    <th className={asmScheduleListTh('qty')}>수량</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.body}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.insert}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.ball}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.stem}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.moodBolt}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.handle}</th>
-                    <th className={asmScheduleListTh('part')}>{VALVE_ASSEMBLY_LIST_HEADERS.color}</th>
-                    <th className={asmScheduleListTh('date')}>조립 시작</th>
-                    <th className={asmScheduleListTh('dateEnd')}>조립 종료</th>
-                    <th className={asmScheduleListTh('memo')}>비고</th>
-                    <th className={asmScheduleListTh('actions')}>관리</th>
+                    <th className={asmScheduleRegisterListTh('code')}>제품 코드</th>
+                    <th className={asmScheduleRegisterListTh('qty')}>수량</th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.body}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.insert}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.ball}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.stem}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.moodBolt}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.handle}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('part')}>
+                      {VALVE_ASSEMBLY_LIST_HEADERS.color}
+                    </th>
+                    <th className={asmScheduleRegisterListTh('date')}>시작</th>
+                    <th className={asmScheduleRegisterListTh('dateEnd')}>종료</th>
+                    <th className={asmScheduleRegisterListTh('memo')}>비고</th>
+                    <th className={asmScheduleRegisterListTh('actions')}>관리</th>
                   </tr>
                 </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -1146,7 +1203,7 @@ export default function AdminValveAssemblySchedulePage() {
                       });
                       return (
                       <tr key={row.id} className="hover:bg-gray-50/80">
-                        <td className={asmScheduleListTd('select')}>
+                        <td className={asmScheduleRegisterListTd('select')}>
                           <input
                             type="checkbox"
                             className="h-3.5 w-3.5 rounded border-gray-300"
@@ -1156,83 +1213,94 @@ export default function AdminValveAssemblySchedulePage() {
                             aria-label={`${index + 1}번 조립 계획 선택`}
                           />
                         </td>
-                        <td className={asmScheduleListTd('no', 'text-gray-900')}>{index + 1}</td>
+                        <td className={asmScheduleRegisterListTd('no', 'text-gray-900')}>{index + 1}</td>
                         <td
-                          className={asmScheduleListTd('registered', 'text-gray-700 tabular-nums')}
+                          className={asmScheduleRegisterListTd('registered', 'text-gray-700 tabular-nums')}
                           title={row.createdAtMs ? formatCreatedAt(row.createdAtMs) : undefined}
                         >
                           {formatCreatedDateCompact(row.createdAtMs)}
                         </td>
-                        <td className={asmScheduleListTd('reason')}>
+                        <td className={asmScheduleRegisterListTd('reason')}>
                           {VALVE_ASSEMBLY_REASON_LABELS[row.reason]}
                         </td>
-                        <td className={asmScheduleListTd('customer')} title={row.customerOrderRef}>
-                          {row.customerOrderRef}
+                        <td className={asmScheduleRegisterListTd('customer', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{row.customerOrderRef}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('product', 'text-gray-900')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>
+                            {categoryLabel(primaryCategories, row.primaryCategoryId)}
+                          </span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('code', 'text-gray-900')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{row.valveModel}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('qty', 'text-gray-900')}>
+                          <span className={`${VALVE_ASM_REGISTER_CELL_INNER} text-right`}>{row.quantity}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.body}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.insert}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.ball}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.stem}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.moodBolt}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.handle}</span>
+                        </td>
+                        <td className={asmScheduleRegisterListTd('part', 'text-gray-700')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>{specParts.color}</span>
                         </td>
                         <td
-                          className={asmScheduleListTd('product', 'text-gray-900')}
-                          title={categoryLabel(primaryCategories, row.primaryCategoryId)}
-                        >
-                          {categoryLabel(primaryCategories, row.primaryCategoryId)}
-                        </td>
-                        <td className={asmScheduleListTd('code', 'font-medium text-gray-900')} title={row.valveModel}>
-                          {row.valveModel}
-                        </td>
-                        <td className={asmScheduleListTd('qty', 'text-gray-900')}>{row.quantity}</td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.body}>
-                          {specParts.body}
-                        </td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.insert}>
-                          {specParts.insert}
-                        </td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.ball}>
-                          {specParts.ball}
-                        </td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.stem}>
-                          {specParts.stem}
-                        </td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.moodBolt}>
-                          {specParts.moodBolt}
-                        </td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.handle}>
-                          {specParts.handle}
-                        </td>
-                        <td className={asmScheduleListTd('part', 'text-gray-700')} title={specParts.color}>
-                          {specParts.color}
-                        </td>
-                        <td
-                          className={asmScheduleListTd(
+                          className={asmScheduleRegisterListTd(
                             'date',
                             overlappingPlannedDateIds.has(row.id) ? 'font-medium text-red-600' : 'text-gray-900'
                           )}
+                          title={row.plannedDateStart || row.plannedDate}
                         >
-                          {row.plannedDateStart || row.plannedDate}
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>
+                            {formatPlannedDateCompact(row.plannedDateStart || row.plannedDate)}
+                          </span>
                         </td>
                         <td
-                          className={asmScheduleListTd(
+                          className={asmScheduleRegisterListTd(
                             'dateEnd',
                             overlappingPlannedDateIds.has(row.id) ? 'font-medium text-red-600' : 'text-gray-900'
                           )}
+                          title={row.plannedDateEnd}
                         >
-                          {row.plannedDateEnd}
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>
+                            {formatPlannedDateCompact(row.plannedDateEnd)}
+                          </span>
                         </td>
-                        <td className={asmScheduleListTd('memo')}>
-                          <button
-                            type="button"
-                            className="text-xs sm:text-sm font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
-                            disabled={!row.memo.trim()}
-                            onClick={() => setMemoPreview(row.memo)}
-                          >
-                            보기
-                          </button>
+                        <td className={asmScheduleRegisterListTd('memo')}>
+                          <span className={VALVE_ASM_REGISTER_CELL_INNER}>
+                            <button
+                              type="button"
+                              className="text-[11px] sm:text-xs font-medium text-blue-600 hover:underline disabled:cursor-default disabled:text-gray-300 disabled:no-underline"
+                              disabled={!row.memo.trim()}
+                              onClick={() => setMemoPreview(row.memo)}
+                            >
+                              보기
+                            </button>
+                          </span>
                         </td>
-                        <td className={asmScheduleListTd('actions')}>
-                              <div className="inline-flex flex-row flex-nowrap items-center gap-1.5">
+                        <td className={asmScheduleRegisterListTd('actions')}>
+                              <div
+                                className={`${VALVE_ASM_REGISTER_CELL_INNER} flex flex-row flex-nowrap items-center justify-center gap-0.5`}
+                              >
                                 <Button
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+                                  className="h-7 shrink-0 whitespace-nowrap px-1.5 text-[10px] sm:text-[11px]"
                                   disabled={bulkDeleting || deletingScheduleId === row.id}
                                   onClick={() => startEdit(row)}
                                 >
@@ -1242,7 +1310,7 @@ export default function AdminValveAssemblySchedulePage() {
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+                                  className="h-7 shrink-0 whitespace-nowrap px-1.5 text-[10px] sm:text-[11px]"
                                   disabled={bulkDeleting || (deletingScheduleId != null && deletingScheduleId !== row.id)}
                                   onClick={() => void handleDelete(row)}
                                 >

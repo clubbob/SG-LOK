@@ -88,7 +88,16 @@ export function ballAssemblyOptionsMissing(
   primaryLabel: string
 ): boolean {
   if (!primaryCategoryId || !isBallValveAssemblyPrimary(primaryLabel)) return false;
-  return assemblyTertiaryOptions(categories, primaryCategoryId, primaryLabel, 'ball').length === 0;
+  const partKeys: (keyof AssemblySecondaryKeys)[] = ['ball', 'insert', 'stem', 'moodBolt'];
+  for (const part of partKeys) {
+    if (assemblyTertiaryOptions(categories, primaryCategoryId, primaryLabel, part).length === 0) {
+      return true;
+    }
+  }
+  const L = assemblySecondaryLabels(primaryLabel);
+  const handleSec = findSecondaryCategory(categories, primaryCategoryId, L.handle);
+  if (!handleSec) return true;
+  return sortedChildren(categories, handleSec.id).filter((c) => c.level === 3).length === 0;
 }
 
 /** 구형 조립 일정 — 스탬 사이즈로 무두볼트·핸들 말단 추정(출고·재고 보정용) */

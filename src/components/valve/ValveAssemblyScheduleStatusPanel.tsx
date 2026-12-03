@@ -276,6 +276,7 @@ export function ValveAssemblyScheduleStatusPanel({
   });
   const [completionEditSaving, setCompletionEditSaving] = useState(false);
   const [completionEditError, setCompletionEditError] = useState('');
+  const [deletingCompletionId, setDeletingCompletionId] = useState<string | null>(null);
 
   const primarySortKey = useMemo(() => {
     const order = new Map(primaryCategories.map((c, i) => [c.id, c.sortOrder ?? i]));
@@ -766,6 +767,43 @@ export function ValveAssemblyScheduleStatusPanel({
     }
   };
 
+  const handleDeleteCompletion = async (row: ValveAssemblyCompletion) => {
+    if (
+      !window.confirm(
+        `완료 수량 ${row.quantity.toLocaleString()}건 · ${row.completedOn || '—'} 내역을 삭제할까요? 조립 계획의 완료·잔여 수량이 다시 계산됩니다.`
+      )
+    ) {
+      return;
+    }
+    clearListActionFeedback();
+    setDeletingCompletionId(row.id);
+    try {
+      await ensureFirebaseAuthForAdmin();
+      const res = await fetch('/api/admin/valve/assembly-completions', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(await getAdminApiAuthHeader()),
+        },
+        body: JSON.stringify({ id: row.id }),
+      });
+      const data = await readResponseJsonSafe<{ message?: string }>(res);
+      if (!res.ok) {
+        setListActionError(data?.message?.trim() || '조립 완료 내역 삭제에 실패했습니다.');
+        return;
+      }
+      if (completionEditTarget?.id === row.id) closeCompletionEditModal();
+      setListActionSuccess(data?.message?.trim() || '조립 완료 내역을 삭제했습니다.');
+      void loadCompletions();
+      if (forAdmin) void loadAdminSchedules();
+    } catch (e) {
+      console.error(e);
+      setListActionError('조립 완료 내역 삭제에 실패했습니다.');
+    } finally {
+      setDeletingCompletionId(null);
+    }
+  };
+
   useEffect(() => {
     onBindRefresh?.(handleRefresh);
   }, [onBindRefresh, handleRefresh]);
@@ -1207,15 +1245,34 @@ export function ValveAssemblyScheduleStatusPanel({
                                       </td>
                                       {forAdmin && (
                                         <td className={asmScheduleStatusListTd('actions')}>
-                                          <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-7 whitespace-nowrap px-2 text-xs sm:text-sm"
-                                            onClick={() => openCompletionEditModal(compRow)}
-                                          >
-                                            수정
-                                          </Button>
+                                          <div className="inline-flex flex-row flex-nowrap items-center gap-1.5">
+                                            <Button
+                                              type="button"
+                                              variant="outline"
+                                              size="sm"
+                                              className="h-7 shrink-0 whitespace-nowrap px-2 text-xs sm:text-sm"
+                                              disabled={
+                                                deletingCompletionId != null ||
+                                                completionEditSaving
+                                              }
+                                              onClick={() => openCompletionEditModal(compRow)}
+                                            >
+                                              수정
+                                            </Button>
+                                            <Button
+                                              type="button"
+                                              variant="outline"
+                                              size="sm"
+                                              className="h-7 shrink-0 whitespace-nowrap px-2 text-xs sm:text-sm text-red-600 border-red-200 hover:bg-red-50"
+                                              disabled={
+                                                deletingCompletionId != null ||
+                                                completionEditSaving
+                                              }
+                                              onClick={() => void handleDeleteCompletion(compRow)}
+                                            >
+                                              {deletingCompletionId === compRow.id ? '…' : '삭제'}
+                                            </Button>
+                                          </div>
                                         </td>
                                       )}
                                     </tr>

@@ -71,6 +71,15 @@ export const VALVE_CATEGORY_SEED_TERTIARY_LOK_ONLY = [
   '16 Lok',
 ] as const;
 
+/** Key Body 3차 — Lok Key 만 (plain «NN Lok» 는 인써트 등 다른 구성용) */
+export const VALVE_CATEGORY_SEED_TERTIARY_KEY_BODY = [
+  '04 Lok Key',
+  '06 Lok Key',
+  '08 Lok Key',
+  '12 Lok Key',
+  '16 Lok Key',
+] as const;
+
 export const VALVE_CATEGORY_SEED_TERTIARY_KEY_INSERT_LOK = [
   '04 Lok',
   '06 Lok',
@@ -172,7 +181,7 @@ export const VALVE_CATEGORY_SEED_TERTIARIES_BY_PATH: Record<string, readonly str
   [valveCategoryPathKey('Hex Ball Valve', 'Stem')]: VALVE_CATEGORY_SEED_TERTIARY_STEM,
   [valveCategoryPathKey('Hex Ball Valve', 'Set Screw')]: VALVE_CATEGORY_SEED_TERTIARY_SET_SCREW,
   [valveCategoryPathKey('Hex Ball Valve', 'Handle')]: VALVE_CATEGORY_SEED_TERTIARY_HANDLE,
-  [valveCategoryPathKey('Key Ball Valve', 'Key Body')]: VALVE_CATEGORY_SEED_TERTIARY_LOK_ONLY,
+  [valveCategoryPathKey('Key Ball Valve', 'Key Body')]: VALVE_CATEGORY_SEED_TERTIARY_KEY_BODY,
   [valveCategoryPathKey('Key Ball Valve', 'Ball')]: VALVE_CATEGORY_SEED_TERTIARY_BALL,
   [valveCategoryPathKey('Key Ball Valve', 'Insert')]: VALVE_CATEGORY_SEED_TERTIARY_KEY_INSERT_LOK,
   [valveCategoryPathKey('Key Ball Valve', 'Stem')]: VALVE_CATEGORY_SEED_TERTIARY_STEM,

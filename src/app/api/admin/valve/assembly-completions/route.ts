@@ -308,3 +308,110 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ message: '조립 완료 내역 수정에 실패했습니다.' }, { status: 500 });
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  const admin = await verifyApiAdmin(request);
+  if (!admin) {
+    return NextResponse.json({ message: '관리자 권한이 필요합니다.' }, { status: 403 });
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ message: '요청 본문이 올바르지 않습니다.' }, { status: 400 });
+  }
+
+  const id = typeof body.id === 'string' ? body.id.trim() : '';
+  if (!id) {
+    return NextResponse.json({ message: '완료 내역 id가 필요합니다.' }, { status: 400 });
+  }
+
+  try {
+    const db = getAdminDb();
+    const completionRef = db.collection(VALVE_ASSEMBLY_COMPLETIONS_COLLECTION).doc(id);
+
+    await db.runTransaction(async (tx) => {
+      const completionSnap = await tx.get(completionRef);
+      if (!completionSnap.exists) {
+        throw new Error('NOT_FOUND');
+      }
+
+      const completionData = completionSnap.data() ?? {};
+      const assemblyScheduleId = String(completionData.assemblyScheduleId ?? '').trim();
+      if (!assemblyScheduleId) {
+        throw new Error('INVALID_COMPLETION');
+      }
+
+      const scheduleRef = db.collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).doc(assemblyScheduleId);
+      const scheduleSnap = await tx.get(scheduleRef);
+      if (!scheduleSnap.exists) {
+        throw new Error('SCHEDULE_NOT_FOUND');
+      }
+      const scheduleData = scheduleSnap.data() ?? {};
+      if (scheduleData.active === false) {
+        throw new Error('INACTIVE');
+      }
+      const status = parseStatus(scheduleData.status);
+      if (status === VALVE_ASSEMBLY_STATUS_CANCELLED) {
+        throw new Error('CANCELLED');
+      }
+
+      const planned =
+        typeof scheduleData.quantity === 'number' && Number.isFinite(scheduleData.quantity)
+          ? Math.max(0, Math.floor(scheduleData.quantity))
+          : 0;
+
+      const siblingsSnap = await tx.get(
+        db
+          .collection(VALVE_ASSEMBLY_COMPLETIONS_COLLECTION)
+          .where('assemblyScheduleId', '==', assemblyScheduleId)
+      );
+      const siblings = siblingsSnap.docs
+        .filter((d) => d.id !== id)
+        .map((d) => valveAssemblyCompletionFromFirestore(d.id, d.data() as Record<string, unknown>));
+
+      const { completedTotal, snapshots, nextStatus } = buildAssemblyCompletionSnapshotsForSchedule(
+        planned,
+        siblings,
+        status
+      );
+
+      tx.delete(completionRef);
+
+      for (const patch of snapshots) {
+        const ref = db.collection(VALVE_ASSEMBLY_COMPLETIONS_COLLECTION).doc(patch.id);
+        tx.update(ref, {
+          plannedQuantity: patch.plannedQuantity,
+          scheduleCompletedQuantityAfter: patch.scheduleCompletedQuantityAfter,
+          scheduleRemainingQuantityAfter: patch.scheduleRemainingQuantityAfter,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.update(scheduleRef, {
+        completedQuantity: completedTotal,
+        status: nextStatus,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    });
+
+    return NextResponse.json({ message: '조립 완료 내역을 삭제했습니다.' });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '';
+    if (msg === 'NOT_FOUND') {
+      return NextResponse.json({ message: '완료 내역을 찾을 수 없습니다.' }, { status: 404 });
+    }
+    if (msg === 'SCHEDULE_NOT_FOUND') {
+      return NextResponse.json({ message: '연결된 조립 계획을 찾을 수 없습니다.' }, { status: 404 });
+    }
+    if (msg === 'INACTIVE') {
+      return NextResponse.json({ message: '비활성화된 조립 계획입니다.' }, { status: 400 });
+    }
+    if (msg === 'CANCELLED') {
+      return NextResponse.json({ message: '취소된 조립 계획의 완료 내역은 삭제할 수 없습니다.' }, { status: 400 });
+    }
+    console.error('조립 완료 삭제 오류:', e);
+    return NextResponse.json({ message: '조립 완료 내역 삭제에 실패했습니다.' }, { status: 500 });
+  }
+}

@@ -90,3 +90,62 @@ export function ballAssemblyOptionsMissing(
   if (!primaryCategoryId || !isBallValveAssemblyPrimary(primaryLabel)) return false;
   return assemblyTertiaryOptions(categories, primaryCategoryId, primaryLabel, 'ball').length === 0;
 }
+
+/** 구형 조립 일정 — 스탬 사이즈로 무두볼트·핸들 말단 추정(출고·재고 보정용) */
+export function inferMissingBallValveAssemblyCategoryIds(
+  schedule: {
+    primaryCategoryId: string;
+    stemCategoryId: string | null;
+    moodBoltCategoryId: string | null;
+    handleCategoryId: string | null;
+    handleColorCategoryId: string | null;
+  },
+  categories: ValveMaterialCategory[],
+  primaryLabel: string
+): {
+  moodBoltCategoryId: string | null;
+  handleCategoryId: string | null;
+  handleColorCategoryId: string | null;
+} {
+  const stemId = schedule.stemCategoryId?.trim() ?? '';
+  const stem = stemId ? categories.find((c) => c.id === stemId) : undefined;
+  const size = stem?.label.trim() ?? '';
+  const primaryId = schedule.primaryCategoryId.trim();
+
+  let moodBoltCategoryId = schedule.moodBoltCategoryId?.trim() ?? '';
+  if (!moodBoltCategoryId && size && primaryId) {
+    const ss = findSetScrewSecondaryCategory(categories, primaryId);
+    if (ss) {
+      const match = sortedChildren(categories, ss.id).find((c) => c.level === 3 && c.label.trim() === size);
+      if (match) moodBoltCategoryId = match.id;
+    }
+  }
+
+  let handleCategoryId = schedule.handleCategoryId?.trim() ?? '';
+  let handleColorCategoryId = schedule.handleColorCategoryId?.trim() ?? '';
+  if (!handleCategoryId && size && primaryId) {
+    const L = assemblySecondaryLabels(primaryLabel);
+    const handleSec = findSecondaryCategory(categories, primaryId, L.handle);
+    if (handleSec) {
+      const isKey = primaryLabel.trim() === 'Key Ball Valve';
+      const handleLabel = isKey ? `${size} Key` : `${size} Lever`;
+      const handleTertiary = sortedChildren(categories, handleSec.id).find(
+        (c) => c.level === 3 && c.label.trim() === handleLabel
+      );
+      if (handleTertiary) {
+        handleCategoryId = handleTertiary.id;
+        const colors = sortedChildren(categories, handleTertiary.id).filter((c) => c.level === 4);
+        if (colors.length > 0 && !handleColorCategoryId) {
+          const blue = colors.find((c) => c.label.trim() === 'Blue') ?? colors[0];
+          handleColorCategoryId = blue.id;
+        }
+      }
+    }
+  }
+
+  return {
+    moodBoltCategoryId: moodBoltCategoryId || null,
+    handleCategoryId: handleCategoryId || null,
+    handleColorCategoryId: handleColorCategoryId || null,
+  };
+}

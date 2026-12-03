@@ -414,18 +414,22 @@ export function ValveMaterialStockPanel({
       let deleted = 0;
       let totalReceipts = 0;
       for (const key of keys) {
-        const row = visibleRows.find((r) => r.key === key);
+        const row =
+          filteredStockRows.find((r) => r.key === key) ??
+          sortedStockRows.find((r) => r.key === key) ??
+          stockRows.find((r) => r.key === key);
         if (!row) continue;
         const receiptCount = await deleteStockRowOnServer(row);
         deleted += 1;
         totalReceipts += receiptCount;
       }
       setSelectedStockKeys(new Set());
+      const skipped = keys.length - deleted;
       setStockFeedback({
         type: 'success',
         text: `선택한 재고 품목 ${deleted}건을 삭제했습니다.${
           totalReceipts > 0 ? ` (연결 내역 ${totalReceipts}건)` : ''
-        }`,
+        }${skipped > 0 ? ` (선택 ${keys.length}건 중 ${skipped}건은 목록에서 찾지 못했습니다)` : ''}`,
       });
       await refreshStockRef.current?.();
     } catch (e) {

@@ -96,7 +96,8 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
   batch: WriteBatch,
   db: Firestore,
   src: AssemblyScheduleOutboundSource,
-  categories: ValveMaterialCategory[]
+  categories: ValveMaterialCategory[],
+  options?: { skipLeafIds?: ReadonlySet<string> }
 ): number {
   const parts = assemblyScheduleOutboundParts(src);
   if (parts.length === 0) {
@@ -127,6 +128,7 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
 
   let written = 0;
   for (const { leafId, assemblyPartOrder } of parts) {
+    if (options?.skipLeafIds?.has(leafId)) continue;
     const path = categoryReceiptPathFromLeaf(categories, leafId);
     if (!path) continue;
 

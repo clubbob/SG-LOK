@@ -15,6 +15,7 @@ import {
   loadAllValveMaterialCategories,
 } from '@/lib/valve/valveAssemblyScheduleMaterialOutbound';
 import { deleteAssemblyScheduleFully } from '@/lib/valve/valveAssemblyScheduleDelete';
+import { syncAssemblyScheduleMaterialOutbounds } from '@/lib/valve/valveAssemblyScheduleOutboundSync';
 import { validateAssemblyScheduleMaterialOutbound } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import { parseValveAssemblyScheduleDoc } from '@/lib/valve/valveAssemblyScheduleClient';
@@ -381,7 +382,8 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const ref = getAdminDb().collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).doc(id);
+    const db = getAdminDb();
+    const ref = db.collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION).doc(id);
     const snap = await ref.get();
     if (!snap.exists) {
       return NextResponse.json({ message: '조립 일정을 찾을 수 없습니다.' }, { status: 404 });
@@ -422,7 +424,7 @@ export async function PATCH(request: NextRequest) {
           : '';
     const primaryCategoryId =
       typeof existing.primaryCategoryId === 'string' ? existing.primaryCategoryId.trim() : '';
-    const categories = await loadAllValveMaterialCategories(getAdminDb());
+    const categories = await loadAllValveMaterialCategories(db);
     const primaryRow = categories.find((c) => c.id === primaryCategoryId);
     const primarySkipsSecondary = primaryRow
       ? valveMaterialPrimarySkipsSecondary(primaryRow.label)
@@ -486,6 +488,25 @@ export async function PATCH(request: NextRequest) {
       }
     }
     await ref.update(updates);
+    const afterSnap = await ref.get();
+    const mergedSchedule = parseValveAssemblyScheduleDoc(
+      ref.id,
+      (afterSnap.data() ?? {}) as Record<string, unknown>
+    );
+    const resyncOutboundSpecFields = [
+      'bodyCategoryId',
+      'ballCategoryId',
+      'insertCategoryId',
+      'stemCategoryId',
+      'moodBoltCategoryId',
+      'handleCategoryId',
+      'handleColorCategoryId',
+      'quantity',
+    ] as const;
+    const shouldResyncOutbound = resyncOutboundSpecFields.some((f) => f in updates);
+    if (updates.active !== false && !primarySkipsSecondary && shouldResyncOutbound) {
+      await syncAssemblyScheduleMaterialOutbounds(db, mergedSchedule, categories, admin.uid);
+    }
     return NextResponse.json({ message: '수정했습니다.' });
   } catch (e) {
     console.error('조립 일정 수정 오류:', e);

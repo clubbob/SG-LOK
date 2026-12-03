@@ -65,9 +65,14 @@ export const VALVE_RECEIPT_COLGROUP_ADJUST_COMPACT: readonly number[] = [2, 3, 7
 /** 재고 패널 조정 내역 (부품·사양) */
 export const VALVE_RECEIPT_COLGROUP_ADJUST_PANEL_COMPACT: readonly number[] = [4, 9, 13, 10, 26, 8, 8, 8, 14];
 
-/** 조립 계획 등록 목록 */
+/** 조립 계획 등록 목록 — 사양 1열(구형) */
 export const VALVE_ASSEMBLY_SCHEDULE_LIST_COLGROUP_COMPACT: readonly number[] = [
   2, 3, 6.5, 3.5, 4, 10, 12, 4.5, 22, 5, 5, 5.5, 5.5, 7.5,
+];
+
+/** 조립 계획 등록 목록 — 자재별 사양 열 (선택·수량·7부품·일정·비고·관리) */
+export const VALVE_ASSEMBLY_SCHEDULE_REGISTER_LIST_COLGROUP_SPEC_SPLIT: readonly number[] = [
+  2, 2, 5, 3, 4, 9, 11, 4, 4.5, 4.5, 4, 4, 4.8, 4.5, 5, 4.8, 4.8, 2, 11.5,
 ];
 
 /** 조립 계획 현황 (관리자: 선택 + 제품·제품코드·사양 1열) */

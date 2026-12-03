@@ -3,7 +3,6 @@ import {
   VALVE_MATERIAL_MOVEMENT_ADJUST,
   VALVE_MATERIAL_MOVEMENT_IN,
   VALVE_MATERIAL_MOVEMENT_OUT,
-  type ValveMaterialCategory,
   type ValveMaterialMovementType,
 } from '@/lib/valve/valveMaterialCategory';
 import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
@@ -165,14 +164,12 @@ export function valveMaterialStockDisplayPartOrder(row: ValveMaterialStockRow): 
 
 /** 재고 현황에 표시 (입고 없이 조립 출고만 된 경우 현재고 마이너스로 보여 줌) */
 export function shouldHideOutboundOnlyStockRow(_row: ValveMaterialStockRow): boolean {
+  void _row;
   return false;
 }
 
 /** 제품별 구성 순(바디→인써트→볼→스탬→무두볼트→핸들), 같은 부품은 사양 라벨 순 */
-export function sortValveMaterialStockRows(
-  rows: ValveMaterialStockRow[],
-  _categories: ValveMaterialCategory[]
-): ValveMaterialStockRow[] {
+export function sortValveMaterialStockRows(rows: ValveMaterialStockRow[]): ValveMaterialStockRow[] {
   return [...rows].sort((a, b) => {
     const byProduct = a.primaryCategory.localeCompare(b.primaryCategory, 'ko');
     if (byProduct !== 0) return byProduct;

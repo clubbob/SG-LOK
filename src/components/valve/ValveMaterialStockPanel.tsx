@@ -700,8 +700,8 @@ export function ValveMaterialStockPanel({
   }, [refreshing, onRefreshingChange]);
 
   const sortedStockRows = useMemo(
-    () => sortValveMaterialStockRows(stockRows, categories),
-    [stockRows, categories]
+    () => sortValveMaterialStockRows(stockRows),
+    [stockRows]
   );
 
   const stockFilterOptions = useMemo(

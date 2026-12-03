@@ -61,7 +61,7 @@ export function valveMaterialSelectParentFirstMessage(
   return '사양 선택';
 }
 
-export function valveMaterialPrimarySelectPlaceholder(_admin?: boolean): string {
+export function valveMaterialPrimarySelectPlaceholder(): string {
   return '선택';
 }
 

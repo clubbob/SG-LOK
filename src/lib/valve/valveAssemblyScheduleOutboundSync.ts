@@ -165,7 +165,7 @@ export async function syncAssemblyScheduleMaterialOutbounds(
     }
   );
 
-  let working: ValveAssemblySchedule = { ...schedule, ...resolved };
+  const working: ValveAssemblySchedule = { ...schedule, ...resolved };
   const specPatch: Record<string, string | null> = {};
   const patchIfChanged = (key: keyof ResolvedAssemblySpecIds) => {
     const prev = trimId(schedule[key]);

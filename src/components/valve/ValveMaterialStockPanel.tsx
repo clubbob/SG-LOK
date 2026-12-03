@@ -60,8 +60,7 @@ import {
 } from '@/lib/valve/valveMaterialStock';
 import { formatValveQuantity, formatValveSignedDelta } from '@/lib/valve/valveQuantityDisplay';
 import {
-  VALVE_MATERIAL_STOCK_COLGROUP,
-  VALVE_MATERIAL_STOCK_COLGROUP_ADMIN,
+  valveMaterialStockTableColgroup,
   VALVE_RECEIPT_TABLE_TD,
   VALVE_RECEIPT_TABLE_TH,
   VALVE_TABLE_CELL_ONE_LINE,
@@ -97,6 +96,7 @@ const EMPTY_SPEC_FILTER = {
   ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
+  moodBoltCategoryId: '',
   handleCategoryId: '',
   handleColorCategoryId: '',
 } as const;
@@ -108,6 +108,7 @@ type StockAssemblyFilter = Pick<
   | 'ballCategoryId'
   | 'insertCategoryId'
   | 'stemCategoryId'
+  | 'moodBoltCategoryId'
   | 'handleCategoryId'
   | 'handleColorCategoryId'
 >;
@@ -487,6 +488,16 @@ export function ValveMaterialStockPanel({
     return sec ? sortedChildren(categories, sec.id) : [];
   }, [assemblyFilter.primaryCategoryId, assemblySecLabels.stem, categories, primarySkipsSecondary]);
 
+  const moodBoltOptions = useMemo(() => {
+    if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(
+      categories,
+      assemblyFilter.primaryCategoryId,
+      filterPrimaryLabel,
+      'moodBolt'
+    );
+  }, [assemblyFilter.primaryCategoryId, categories, filterPrimaryLabel, primarySkipsSecondary]);
+
   const handleOptions = useMemo(() => {
     if (!assemblyFilter.primaryCategoryId || primarySkipsSecondary) return [];
     const sec = findSecondaryCategory(categories, assemblyFilter.primaryCategoryId, assemblySecLabels.handle);
@@ -537,10 +548,13 @@ export function ValveMaterialStockPanel({
       );
     };
 
-    const loadBalancesFromAdminApi = async () => {
+    const loadBalancesFromStockApi = async (
+      apiPath: '/api/admin/valve/material-stock-balances' | '/api/valve/material-stock-balances',
+      options?: { fallbackToReceipts?: boolean }
+    ): Promise<boolean> => {
       try {
         const headers = await getAdminApiAuthHeader();
-        const res = await fetch('/api/admin/valve/material-stock-balances', {
+        const res = await fetch(apiPath, {
           headers,
           cache: 'no-store',
         });
@@ -548,7 +562,7 @@ export function ValveMaterialStockPanel({
         if (!res.ok) {
           throw new Error(data?.message || '재고 API 조회 실패');
         }
-        if (cancelled) return;
+        if (cancelled) return false;
         unsubReceiptsFallback();
         unsubReceiptsFallback = () => {};
         const rows = Array.isArray(data?.rows) ? data.rows : [];
@@ -556,9 +570,11 @@ export function ValveMaterialStockPanel({
         setLoading(false);
         setLoadError('');
         setLoadWarning('');
+        return true;
       } catch (apiErr) {
-        console.warn('재고 API 조회 실패, Firestore 폴백 시도:', apiErr);
-        if (!cancelled) subscribeReceiptsFallback();
+        console.warn('재고 API 조회 실패:', apiErr);
+        if (options?.fallbackToReceipts && !cancelled) subscribeReceiptsFallback();
+        return false;
       }
     };
 
@@ -582,7 +598,13 @@ export function ValveMaterialStockPanel({
           const code = (err as { code?: string }).code;
           if (code === 'permission-denied') {
             unsubBalances();
-            subscribeReceiptsFallback();
+            if (forAdmin) {
+              subscribeReceiptsFallback();
+            } else {
+              void loadBalancesFromStockApi('/api/valve/material-stock-balances', {
+                fallbackToReceipts: true,
+              });
+            }
             return;
           }
           setStockRows([]);
@@ -632,22 +654,44 @@ export function ValveMaterialStockPanel({
       unsubAllCats = subscribeAllValveMaterialCategories(setCategories);
       unsubPrimary = subscribeValveMaterialPrimaryCategories(setPrimaryCategories);
 
-      subscribeClientBalances();
+      if (forAdmin) {
+        subscribeClientBalances();
+      } else {
+        const loaded = await loadBalancesFromStockApi('/api/valve/material-stock-balances');
+        if (!cancelled && !loaded) {
+          subscribeClientBalances();
+        }
+      }
 
       refreshStockRef.current = async () => {
         setRefreshing(true);
         try {
-          const snap = await getDocs(query(collection(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION)));
-          const parsed = snap.docs
-            .map((d) => parseValveMaterialStockBalanceDoc(d.id, d.data() as Record<string, unknown>))
-            .filter((r): r is ValveMaterialStockRow => r != null);
-          setStockRows(parsed);
-          setLoadError('');
-          setLoadWarning('');
+          if (forAdmin) {
+            const snap = await getDocs(query(collection(db, VALVE_MATERIAL_STOCK_BALANCES_COLLECTION)));
+            const parsed = snap.docs
+              .map((d) => parseValveMaterialStockBalanceDoc(d.id, d.data() as Record<string, unknown>))
+              .filter((r): r is ValveMaterialStockRow => r != null);
+            setStockRows(parsed);
+            setLoadError('');
+            setLoadWarning('');
+          } else {
+            const ok = await loadBalancesFromStockApi('/api/valve/material-stock-balances', {
+              fallbackToReceipts: true,
+            });
+            if (!ok) {
+              setLoadError('재고 현황을 새로고침하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+            }
+          }
         } catch (e) {
           console.error('재고 새로고침 오류:', e);
           if (forAdmin) {
-            await loadBalancesFromAdminApi();
+            await loadBalancesFromStockApi('/api/admin/valve/material-stock-balances', {
+              fallbackToReceipts: true,
+            });
+          } else {
+            await loadBalancesFromStockApi('/api/valve/material-stock-balances', {
+              fallbackToReceipts: true,
+            });
           }
         } finally {
           setRefreshing(false);
@@ -758,7 +802,7 @@ export function ValveMaterialStockPanel({
         <p className="mt-1 mb-4 text-sm text-gray-600">
           조립 일정과 동일한 품목 기준으로 재고를 조회합니다. 선택하지 않은 항목은 전체입니다.
         </p>
-        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8">
             <div>
               <label htmlFor="stock-primary-filter" className="mb-1 block text-sm font-medium text-gray-700">
                 {VALVE_ASSEMBLY_FORM_LABELS.valveType}
@@ -895,6 +939,34 @@ export function ValveMaterialStockPanel({
                         {cat.label}
                       </option>
                     ))}
+                    </select>
+                  </div>
+                <div>
+                  <label htmlFor="stock-mood-bolt-filter" className="mb-1 block text-sm font-medium text-gray-700">
+                    {VALVE_ASSEMBLY_FORM_LABELS.moodBolt}
+                  </label>
+                  <select
+                    id="stock-mood-bolt-filter"
+                    value={assemblyFilter.moodBoltCategoryId}
+                    onChange={(e) =>
+                      setAssemblyFilter((prev) => ({
+                        ...prev,
+                        moodBoltCategoryId: e.target.value,
+                      }))
+                    }
+                    className={valveMaterialSelectClassName}
+                    disabled={!assemblyFilter.primaryCategoryId}
+                  >
+                    <option value="">
+                      {!assemblyFilter.primaryCategoryId
+                        ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                        : '전체'}
+                    </option>
+                    {moodBoltOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -1001,7 +1073,7 @@ export function ValveMaterialStockPanel({
         ) : visibleRows.length === 0 ? (
           <div className="py-12 text-center text-gray-500">
             {sortedStockRows.length === 0
-              ? '표시할 재고가 없습니다. 입출고 등록 후에도 비어 있으면 집계 동기화 스크립트가 필요할 수 있습니다.'
+              ? '표시할 재고가 없습니다.'
               : filteredStockRows.length === 0
                 ? '조건에 맞는 재고 품목이 없습니다.'
                 : !showAllStock
@@ -1042,7 +1114,7 @@ export function ValveMaterialStockPanel({
             )}
             <table className={VALVE_TABLE_CLASS}>
               <colgroup>
-                {(forAdmin ? VALVE_MATERIAL_STOCK_COLGROUP_ADMIN : VALVE_MATERIAL_STOCK_COLGROUP).map(
+                {valveMaterialStockTableColgroup(forAdmin).map(
                   (pct, i) => (
                     <col key={i} style={{ width: `${pct}%` }} />
                   )
@@ -1081,7 +1153,7 @@ export function ValveMaterialStockPanel({
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {pagedRows.map((row, index) => {
-                  const no = visibleRows.length - ((effectivePage - 1) * STOCK_ITEMS_PER_PAGE + index);
+                  const no = (effectivePage - 1) * STOCK_ITEMS_PER_PAGE + index + 1;
                   const adjustmentNet = valveMaterialStockAdjustmentNet(row);
                   const display = valveMaterialStockRowTableDisplay(row);
                   return (

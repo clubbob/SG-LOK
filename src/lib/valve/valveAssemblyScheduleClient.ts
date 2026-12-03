@@ -1,5 +1,8 @@
 import { collection, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { ensureFirebaseAuthForAdmin } from '@/lib/ensureFirebaseAuthForAdmin';
+import { getAdminApiAuthHeader } from '@/lib/production/fetchProductionMachines';
+import { readResponseJsonSafe } from '@/lib/utils';
 import {
   VALVE_ASSEMBLY_SCHEDULES_COLLECTION,
   VALVE_ASSEMBLY_REASON_ORDER,
@@ -32,9 +35,13 @@ export function parseValveAssemblyScheduleDoc(
   id: string,
   data: Record<string, unknown>
 ): ValveAssemblySchedule {
-  const createdAt = data.createdAt as { toMillis?: () => number } | undefined;
-  const createdAtMs =
-    createdAt && typeof createdAt.toMillis === 'function' ? createdAt.toMillis() : 0;
+  const createdAt = data.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+  let createdAtMs = 0;
+  if (createdAt && typeof createdAt.toMillis === 'function') {
+    createdAtMs = createdAt.toMillis();
+  } else if (createdAt && typeof createdAt.seconds === 'number') {
+    createdAtMs = createdAt.seconds * 1000;
+  }
   return {
     id,
     primaryCategoryId: String(data.primaryCategoryId ?? '').trim(),
@@ -42,6 +49,7 @@ export function parseValveAssemblyScheduleDoc(
     ballCategoryId: optionalId(data.ballCategoryId),
     insertCategoryId: optionalId(data.insertCategoryId),
     stemCategoryId: optionalId(data.stemCategoryId),
+    moodBoltCategoryId: optionalId(data.moodBoltCategoryId),
     handleCategoryId: optionalId(data.handleCategoryId),
     handleColorCategoryId: optionalId(data.handleColorCategoryId),
     secondaryCategoryId: optionalId(data.secondaryCategoryId),
@@ -67,7 +75,7 @@ export function parseValveAssemblyScheduleDoc(
   };
 }
 
-function sortAssemblySchedules(
+export function sortValveAssemblySchedules(
   items: ValveAssemblySchedule[],
   primarySortKey: (primaryCategoryId: string) => number
 ): ValveAssemblySchedule[] {
@@ -98,7 +106,7 @@ export function subscribeAllValveAssemblySchedules(
       const items = snap.docs
         .map((d) => parseValveAssemblyScheduleDoc(d.id, d.data() as Record<string, unknown>))
         .filter((row) => row.active);
-      onData(sortAssemblySchedules(items, primarySortKey));
+      onData(sortValveAssemblySchedules(items, primarySortKey));
     },
     (err) => {
       console.error('조립 일정 전체 조회 오류:', err);
@@ -146,7 +154,7 @@ export function subscribeValveAssemblySchedulesByPrimary(
         .map((d) => parseValveAssemblyScheduleDoc(d.id, d.data() as Record<string, unknown>))
         .filter((row) => row.active);
       onData(
-        sortAssemblySchedules(items, () => 0)
+        sortValveAssemblySchedules(items, () => 0)
       );
     },
     (err) => {
@@ -155,4 +163,19 @@ export function subscribeValveAssemblySchedulesByPrimary(
       onError?.(err);
     }
   );
+}
+
+/** 관리자 API — 활성 조립 일정 목록 (Firestore 클라이언트 규칙 불필요) */
+export async function fetchAdminValveAssemblySchedules(): Promise<ValveAssemblySchedule[]> {
+  await ensureFirebaseAuthForAdmin();
+  const headers = await getAdminApiAuthHeader();
+  const res = await fetch('/api/admin/valve/assembly-schedules', {
+    headers,
+    cache: 'no-store',
+  });
+  const data = await readResponseJsonSafe<{ items?: ValveAssemblySchedule[]; message?: string }>(res);
+  if (!res.ok) {
+    throw new Error(data?.message?.trim() || '조립 일정 목록을 불러오지 못했습니다.');
+  }
+  return Array.isArray(data?.items) ? data.items : [];
 }

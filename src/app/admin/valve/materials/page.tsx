@@ -141,6 +141,7 @@ const EMPTY_SPEC_FIELDS = {
   ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
+  moodBoltCategoryId: '',
   handleCategoryId: '',
   handleColorCategoryId: '',
 } as const;
@@ -263,6 +264,11 @@ export default function AdminValveMaterialsPage() {
     return sec ? sortedChildren(allCategories, sec.id) : [];
   }, [allCategories, assemblySecLabels.stem, form.primaryCategoryId, primarySkipsSecondary]);
 
+  const moodBoltOptions = useMemo(() => {
+    if (!form.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(allCategories, form.primaryCategoryId, primaryLabel, 'moodBolt');
+  }, [allCategories, form.primaryCategoryId, primaryLabel, primarySkipsSecondary]);
+
   const handleOptions = useMemo(() => {
     if (!form.primaryCategoryId || primarySkipsSecondary) return [];
     const sec = findSecondaryCategory(allCategories, form.primaryCategoryId, assemblySecLabels.handle);
@@ -301,6 +307,10 @@ export default function AdminValveMaterialsPage() {
     const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.stem);
     return sec ? sortedChildren(allCategories, sec.id) : [];
   }, [allCategories, editAssemblySecLabels.stem, editPrimaryCategoryId]);
+  const editMoodBoltOptions = useMemo(() => {
+    if (!editPrimaryCategoryId) return [];
+    return assemblyTertiaryOptions(allCategories, editPrimaryCategoryId, editPrimaryLabel, 'moodBolt');
+  }, [allCategories, editPrimaryCategoryId, editPrimaryLabel]);
   const editHandleOptions = useMemo(() => {
     if (!editPrimaryCategoryId) return [];
     const sec = findSecondaryCategory(allCategories, editPrimaryCategoryId, editAssemblySecLabels.handle);
@@ -595,6 +605,12 @@ export default function AdminValveMaterialsPage() {
 
   const handleStemChange = (value: string) => {
     setForm((prev) => ({ ...prev, stemCategoryId: value }));
+    setError('');
+    setSuccess('');
+  };
+
+  const handleMoodBoltChange = (value: string) => {
+    setForm((prev) => ({ ...prev, moodBoltCategoryId: value }));
     setError('');
     setSuccess('');
   };
@@ -1178,7 +1194,7 @@ export default function AdminValveMaterialsPage() {
             색상도 선택해 주세요.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
+            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8">
               <div>
                 <label htmlFor="valve-primary" className="mb-1 block text-sm font-medium text-gray-700">
                   {VALVE_ASSEMBLY_FORM_LABELS.valveType} <span className="text-red-600">*</span>
@@ -1296,6 +1312,31 @@ export default function AdminValveMaterialsPage() {
                             : '선택'}
                       </option>
                       {stemOptions.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="valve-mood-bolt" className="mb-1 block text-sm font-medium text-gray-700">
+                      {VALVE_ASSEMBLY_FORM_LABELS.moodBolt}
+                    </label>
+                    <select
+                      id="valve-mood-bolt"
+                      value={form.moodBoltCategoryId}
+                      onChange={(e) => handleMoodBoltChange(e.target.value)}
+                      className={valveMaterialSelectClassName}
+                      disabled={!form.primaryCategoryId}
+                    >
+                      <option value="">
+                        {!form.primaryCategoryId
+                          ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                          : moodBoltOptions.length === 0
+                            ? `${VALVE_ASSEMBLY_FORM_LABELS.moodBolt} 사양 없음`
+                            : '선택'}
+                      </option>
+                      {moodBoltOptions.map((cat) => (
                         <option key={cat.id} value={cat.id}>
                           {cat.label}
                         </option>
@@ -1872,6 +1913,25 @@ export default function AdminValveMaterialsPage() {
                           >
                             <option value="">선택</option>
                             {editStemOptions.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {editPartSlot === 'moodBolt' && (
+                        <label className="block">
+                          <span className="mb-1 block text-xs font-medium text-gray-700">
+                            {VALVE_ASSEMBLY_FORM_LABELS.moodBolt}
+                          </span>
+                          <select
+                            value={editLeafCategoryId}
+                            onChange={(e) => setEditLeafCategoryId(e.target.value)}
+                            className={valveMaterialSelectClassName}
+                          >
+                            <option value="">선택</option>
+                            {editMoodBoltOptions.map((cat) => (
                               <option key={cat.id} value={cat.id}>
                                 {cat.label}
                               </option>

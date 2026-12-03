@@ -1,6 +1,22 @@
-import { FieldValue, type CollectionReference } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  type CollectionReference,
+  type DocumentReference,
+  type QuerySnapshot,
+} from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebaseAdmin';
-import { VALVE_MATERIAL_CATEGORIES_COLLECTION } from '@/lib/valve/valveMaterialCategory';
+import {
+  VALVE_SET_SCREW_SECONDARY_DB_LABEL,
+  VALVE_SET_SCREW_SECONDARY_LEGACY_DB_LABEL,
+} from '@/lib/valve/valveAssemblySpec';
+import { VALVE_MATERIAL_CATEGORIES_COLLECTION, type ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
+import {
+  findSharedMirrorSecondaryCategory,
+  isBallValveSharedPrimaryProduct,
+  isSharedBallValveTertiaryMirrorSecondary,
+  peerBallValvePrimaryLabel,
+  sharedBallValveSecondaryPairsForMirror,
+} from '@/lib/valve/valveMaterialBallValveShared';
 import {
   VALVE_CATEGORY_SEED_PRIMARIES,
   VALVE_CATEGORY_SEED_QUATERNARIES_BY_PATH,
@@ -134,6 +150,7 @@ export async function mergeValveMaterialSecondariesFromSeed(): Promise<{ added: 
 
   const primaryById = new Map<string, string>();
   const existingKeys = new Set<string>();
+  const secondaryRefByPathKey = new Map<string, DocumentReference>();
 
   for (const doc of snap.docs) {
     const data = doc.data();
@@ -148,7 +165,11 @@ export async function mergeValveMaterialSecondariesFromSeed(): Promise<{ added: 
     const parentId = typeof data.parentId === 'string' ? data.parentId : null;
     const label = String(data.label ?? '').trim();
     const primaryLabel = parentId ? primaryById.get(parentId) : '';
-    if (primaryLabel && label) existingKeys.add(valveCategoryPathKey(primaryLabel, label));
+    if (primaryLabel && label) {
+      const pathKey = valveCategoryPathKey(primaryLabel, label);
+      existingKeys.add(pathKey);
+      secondaryRefByPathKey.set(pathKey, doc.ref);
+    }
   }
 
   let added = 0;
@@ -162,6 +183,23 @@ export async function mergeValveMaterialSecondariesFromSeed(): Promise<{ added: 
         sort += 1;
         continue;
       }
+      if (secLabel === VALVE_SET_SCREW_SECONDARY_DB_LABEL) {
+        const legacyKey = valveCategoryPathKey(primaryLabel, VALVE_SET_SCREW_SECONDARY_LEGACY_DB_LABEL);
+        const legacyRef = secondaryRefByPathKey.get(legacyKey);
+        if (legacyRef) {
+          await legacyRef.update({
+            label: VALVE_SET_SCREW_SECONDARY_DB_LABEL,
+            sortOrder: sort,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          existingKeys.delete(legacyKey);
+          existingKeys.add(pathKey);
+          secondaryRefByPathKey.delete(legacyKey);
+          secondaryRefByPathKey.set(pathKey, legacyRef);
+          sort += 1;
+          continue;
+        }
+      }
       await col.add({
         level: 2,
         label: secLabel,
@@ -169,6 +207,7 @@ export async function mergeValveMaterialSecondariesFromSeed(): Promise<{ added: 
         sortOrder: sort,
         active: true,
         createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
       });
       existingKeys.add(pathKey);
       added += 1;
@@ -300,7 +339,10 @@ export async function syncValveMaterialSecondarySortOrderFromSeed(): Promise<{ u
     if (!primaryLabel) continue;
     const allowed = VALVE_CATEGORY_SEED_SECONDARIES_BY_PRIMARY[primaryLabel];
     if (!allowed) continue;
-    const index = (allowed as readonly string[]).indexOf(label);
+    let index = (allowed as readonly string[]).indexOf(label);
+    if (index < 0 && label === VALVE_SET_SCREW_SECONDARY_LEGACY_DB_LABEL) {
+      index = (allowed as readonly string[]).indexOf(VALVE_SET_SCREW_SECONDARY_DB_LABEL);
+    }
     if (index < 0) continue;
     if (data.sortOrder === index) continue;
     await doc.ref.update({
@@ -499,4 +541,134 @@ export async function upsertValveMaterialCategoriesFromSeed(): Promise<{ added: 
   }
 
   return { added };
+}
+
+function valveCategoriesFromSnapshot(snap: QuerySnapshot): ValveMaterialCategory[] {
+  return snap.docs.map((doc) => {
+    const data = doc.data();
+    const levelRaw = data.level;
+    const level =
+      levelRaw === 2 || levelRaw === 3 || levelRaw === 4 ? (levelRaw as 2 | 3 | 4) : (1 as const);
+    return {
+      id: doc.id,
+      level,
+      label: String(data.label ?? '').trim(),
+      parentId: typeof data.parentId === 'string' && data.parentId.trim() ? data.parentId.trim() : null,
+      sortOrder:
+        typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder) ? data.sortOrder : 0,
+      active: data.active !== false,
+    };
+  });
+}
+
+/** Hex·Key 볼밸브 — 인써트·볼·스탬·무두볼트 3차 사양을 양쪽에 맞춤 */
+export async function syncMirroredSharedBallValveTertiaries(): Promise<{ added: number }> {
+  const db = getAdminDb();
+  const col = db.collection(VALVE_MATERIAL_CATEGORIES_COLLECTION);
+  const snap = await col.get();
+  const items = valveCategoriesFromSnapshot(snap);
+
+  const hexId = items.find((c) => c.level === 1 && c.label === 'Hex Ball Valve' && c.active)?.id;
+  const keyId = items.find((c) => c.level === 1 && c.label === 'Key Ball Valve' && c.active)?.id;
+  if (!hexId || !keyId) return { added: 0 };
+
+  const activeTertiaries = (parentId: string) =>
+    items.filter((c) => c.level === 3 && c.parentId === parentId && c.active);
+
+  let added = 0;
+
+  const mirror = async (fromParentId: string, toParentId: string) => {
+    const existing = new Set(activeTertiaries(toParentId).map((t) => t.label.trim()));
+    for (const t of activeTertiaries(fromParentId)) {
+      const label = t.label.trim();
+      if (!label || existing.has(label)) continue;
+      await col.add({
+        level: 3,
+        label,
+        parentId: toParentId,
+        sortOrder: t.sortOrder,
+        active: true,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      existing.add(label);
+      added += 1;
+    }
+  };
+
+  for (const { hexParentId, keyParentId } of sharedBallValveSecondaryPairsForMirror(
+    items,
+    hexId,
+    keyId
+  )) {
+    await mirror(hexParentId, keyParentId);
+    await mirror(keyParentId, hexParentId);
+  }
+
+  return { added };
+}
+
+/** @deprecated syncMirroredSharedBallValveTertiaries 사용 */
+export async function syncMirroredSetScrewTertiariesBetweenBallValves(): Promise<{ added: number }> {
+  return syncMirroredSharedBallValveTertiaries();
+}
+
+/** 인써트·볼·스탬·Set Screw 아래 3차 등록 시 상대 제품에도 동일 라벨 생성 */
+export async function mirrorSharedBallValveTertiaryAfterCreate(
+  col: CollectionReference,
+  parentSecondaryId: string,
+  tertiaryLabel: string,
+  sortOrder: number
+): Promise<void> {
+  const label = tertiaryLabel.trim();
+  if (!label) return;
+
+  const parentSnap = await col.doc(parentSecondaryId).get();
+  if (!parentSnap.exists) return;
+  const parentData = parentSnap.data() as Record<string, unknown>;
+  if (parseCategoryLevel(parentData.level) !== 2) return;
+  const secondaryLabel = String(parentData.label ?? '').trim();
+  if (!isSharedBallValveTertiaryMirrorSecondary(secondaryLabel)) return;
+
+  const primaryId = typeof parentData.parentId === 'string' ? parentData.parentId : '';
+  if (!primaryId) return;
+  const primarySnap = await col.doc(primaryId).get();
+  if (!primarySnap.exists) return;
+  const primaryLabel = String(primarySnap.data()?.label ?? '').trim();
+  if (!isBallValveSharedPrimaryProduct(primaryLabel)) return;
+
+  const peerLabel = peerBallValvePrimaryLabel(primaryLabel);
+  if (!peerLabel) return;
+
+  const allSnap = await col.get();
+  const items = valveCategoriesFromSnapshot(allSnap);
+  const peerPrimaryId = items.find((c) => c.level === 1 && c.label === peerLabel && c.active)?.id;
+  if (!peerPrimaryId) return;
+  const peerSecondary = findSharedMirrorSecondaryCategory(items, peerPrimaryId, secondaryLabel);
+  if (!peerSecondary?.id) return;
+
+  const already = items.some(
+    (c) => c.level === 3 && c.parentId === peerSecondary.id && c.active && c.label.trim() === label
+  );
+  if (already) return;
+
+  await col.add({
+    level: 3,
+    label,
+    parentId: peerSecondary.id,
+    sortOrder,
+    active: true,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+/** @deprecated mirrorSharedBallValveTertiaryAfterCreate 사용 */
+export async function mirrorSetScrewTertiaryAfterCreate(
+  col: CollectionReference,
+  parentSecondaryId: string,
+  tertiaryLabel: string,
+  sortOrder: number
+): Promise<void> {
+  return mirrorSharedBallValveTertiaryAfterCreate(col, parentSecondaryId, tertiaryLabel, sortOrder);
 }

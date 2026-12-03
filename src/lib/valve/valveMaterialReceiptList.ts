@@ -48,6 +48,7 @@ function parseDisplayAssembly(raw: unknown): CategoryAssemblyColumns | null {
     ball: String(o.ball ?? '').trim(),
     insert: String(o.insert ?? '').trim(),
     stem: String(o.stem ?? '').trim(),
+    moodBolt: String(o.moodBolt ?? '').trim(),
     handle: String(o.handle ?? '').trim(),
     color: String(o.color ?? '').trim(),
   };
@@ -57,6 +58,7 @@ function parseDisplayAssembly(raw: unknown): CategoryAssemblyColumns | null {
     !cols.ball &&
     !cols.insert &&
     !cols.stem &&
+    !cols.moodBolt &&
     !cols.handle &&
     !cols.color
   ) {
@@ -280,6 +282,7 @@ export function scheduleToAssemblyDisplayColumns(
       ballCategoryId: schedule.ballCategoryId ?? '',
       insertCategoryId: schedule.insertCategoryId ?? '',
       stemCategoryId: schedule.stemCategoryId ?? '',
+      moodBoltCategoryId: '',
       handleCategoryId: schedule.handleCategoryId ?? '',
       handleColorCategoryId: schedule.handleColorCategoryId ?? '',
       label: primaryLabel,

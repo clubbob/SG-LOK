@@ -8,6 +8,7 @@ import {
 } from '@/lib/valve/valveMaterialCategory';
 import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
 import type { CategoryAssemblyColumns } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
+import { isSetScrewSecondaryDbLabel } from '@/lib/valve/valveAssemblySpec';
 import { isHandlePartDbLabel, valvePartCategoryDisplayName } from '@/lib/valve/valveProductComposition';
 
 export function parseValveMaterialReceiptDocForStock(
@@ -149,7 +150,7 @@ export function aggregateValveMaterialStock(
   return [...map.values()];
 }
 
-/** 재고 행 — 바디 0 … 핸들 4 (입·출고 내역과 동일 기준) */
+/** 재고 행 — 바디 0 … 스탬 3 · 무두볼트 4 · 핸들 5 */
 export function valveMaterialStockDisplayPartOrder(row: ValveMaterialStockRow): number {
   const L = assemblySecondaryLabels(row.primaryCategory);
   const sec = row.secondaryCategory.trim();
@@ -157,7 +158,8 @@ export function valveMaterialStockDisplayPartOrder(row: ValveMaterialStockRow): 
   if (sec === L.insert) return 1;
   if (sec === L.ball) return 2;
   if (sec === L.stem) return 3;
-  if (sec === L.handle) return 4;
+  if (isSetScrewSecondaryDbLabel(sec)) return 4;
+  if (sec === L.handle) return 5;
   return 99;
 }
 
@@ -166,7 +168,7 @@ export function shouldHideOutboundOnlyStockRow(_row: ValveMaterialStockRow): boo
   return false;
 }
 
-/** 제품별 구성 역순(핸들 위·바디 아래), 같은 부품은 사양 라벨 순 */
+/** 제품별 구성 순(바디→인써트→볼→스탬→무두볼트→핸들), 같은 부품은 사양 라벨 순 */
 export function sortValveMaterialStockRows(
   rows: ValveMaterialStockRow[],
   _categories: ValveMaterialCategory[]
@@ -176,7 +178,7 @@ export function sortValveMaterialStockRows(
     if (byProduct !== 0) return byProduct;
     const partA = valveMaterialStockDisplayPartOrder(a);
     const partB = valveMaterialStockDisplayPartOrder(b);
-    if (partA !== partB) return partB - partA;
+    if (partA !== partB) return partA - partB;
     const specA = [a.tertiaryCategory, a.quaternaryCategory].join('\0');
     const specB = [b.tertiaryCategory, b.quaternaryCategory].join('\0');
     const bySpec = specA.localeCompare(specB, 'ko');
@@ -231,6 +233,7 @@ export function categoryAssemblyColumnsToPartSpec(cols: CategoryAssemblyColumns)
   push(L.insert, cols.insert);
   push(L.ball, cols.ball);
   push(L.stem, cols.stem);
+  push(L.moodBolt, cols.moodBolt);
   if (cols.handle || cols.color) {
     const handleSpec = [cols.handle, cols.color].filter((x) => x.trim()).join(' · ');
     push(L.handle, handleSpec);
@@ -249,16 +252,62 @@ export function categoryAssemblyColumnsToPartSpec(cols: CategoryAssemblyColumns)
   };
 }
 
-/** 조립 계획·완료 — 카테고리 라벨을 한 줄 사양으로 */
-export function assemblyScheduleSpecSummaryLine(parts: {
+export type AssemblyScheduleSpecPartLabels = {
   body?: string;
   insert?: string;
   ball?: string;
   stem?: string;
+  moodBolt?: string;
   handle?: string;
   color?: string;
-}): string {
-  const segments = [parts.body, parts.insert, parts.ball, parts.stem, parts.handle, parts.color]
+};
+
+function trimSpecPart(value: string | undefined): string {
+  return value?.trim() ?? '';
+}
+
+/** 조립 계획 현황 — 구성별 사양 셀(스탬 다음 무두볼트) */
+export function assemblyScheduleSpecPartCells(parts: AssemblyScheduleSpecPartLabels): {
+  body: string;
+  insert: string;
+  ball: string;
+  stem: string;
+  moodBolt: string;
+  handle: string;
+  color: string;
+  summary: string;
+} {
+  const body = trimSpecPart(parts.body);
+  const insert = trimSpecPart(parts.insert);
+  const ball = trimSpecPart(parts.ball);
+  const stem = trimSpecPart(parts.stem);
+  const moodBolt = trimSpecPart(parts.moodBolt);
+  const handle = trimSpecPart(parts.handle);
+  const color = trimSpecPart(parts.color);
+  const display = (s: string) => (s ? s : '—');
+  return {
+    body: display(body),
+    insert: display(insert),
+    ball: display(ball),
+    stem: display(stem),
+    moodBolt: display(moodBolt),
+    handle: display(handle),
+    color: display(color),
+    summary: assemblyScheduleSpecSummaryLine(parts),
+  };
+}
+
+/** 조립 계획·완료 — 카테고리 라벨을 한 줄 사양으로 */
+export function assemblyScheduleSpecSummaryLine(parts: AssemblyScheduleSpecPartLabels): string {
+  const segments = [
+    parts.body,
+    parts.insert,
+    parts.ball,
+    parts.stem,
+    parts.moodBolt,
+    parts.handle,
+    parts.color,
+  ]
     .map((s) => s?.trim())
     .filter((s): s is string => Boolean(s));
   return segments.length > 0 ? segments.join(' · ') : '—';

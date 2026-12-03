@@ -23,6 +23,7 @@ export const VALVE_CATEGORY_DEFAULT_SECONDARIES_FOR_NEW_PRIMARY = [
   'Insert',
   'Ball',
   'Stem',
+  'Set Screw',
   'Handle',
 ] as const;
 
@@ -31,6 +32,7 @@ export const VALVE_CATEGORY_SEED_SECONDARY_HEX_BALL = [
   'Insert',
   'Ball',
   'Stem',
+  'Set Screw',
   'Handle',
 ] as const;
 
@@ -39,6 +41,7 @@ export const VALVE_CATEGORY_SEED_SECONDARY_KEY_BALL = [
   'Insert',
   'Ball',
   'Stem',
+  'Set Screw',
   'Key Handle',
 ] as const;
 
@@ -49,6 +52,7 @@ export const VALVE_CATEGORY_SEED_SECONDARY_DEFAULT = [
   'Ball',
   'Key Handle',
   'Stem',
+  'Set Screw',
   'Handle',
 ] as const;
 
@@ -98,6 +102,13 @@ export const VALVE_CATEGORY_SEED_TERTIARY_STEM = ['04', '06', '08', '12', '16'] 
 
 /** 볼 3차 — 스템과 동일 사양 목록 */
 export const VALVE_CATEGORY_SEED_TERTIARY_BALL = VALVE_CATEGORY_SEED_TERTIARY_STEM;
+
+/** 무두볼트(Set Screw) — Hex·Key 볼밸브 공용 사양 */
+export const VALVE_CATEGORY_SEED_TERTIARY_SET_SCREW = VALVE_CATEGORY_SEED_TERTIARY_STEM;
+
+export const VALVE_BALL_VALVE_SHARED_PRIMARY_LABELS = ['Hex Ball Valve', 'Key Ball Valve'] as const;
+/** @deprecated VALVE_BALL_VALVE_SHARED_PRIMARY_LABELS 사용 */
+export const VALVE_SET_SCREW_SHARED_PRIMARY_LABELS = VALVE_BALL_VALVE_SHARED_PRIMARY_LABELS;
 
 export const VALVE_CATEGORY_SEED_TERTIARY_KEY_HANDLE = [
   '04 Key',
@@ -159,10 +170,12 @@ export const VALVE_CATEGORY_SEED_TERTIARIES_BY_PATH: Record<string, readonly str
   [valveCategoryPathKey('Hex Ball Valve', 'Ball')]: VALVE_CATEGORY_SEED_TERTIARY_BALL,
   [valveCategoryPathKey('Hex Ball Valve', 'Insert')]: VALVE_CATEGORY_SEED_TERTIARY_LOK_PT_NPT,
   [valveCategoryPathKey('Hex Ball Valve', 'Stem')]: VALVE_CATEGORY_SEED_TERTIARY_STEM,
+  [valveCategoryPathKey('Hex Ball Valve', 'Set Screw')]: VALVE_CATEGORY_SEED_TERTIARY_SET_SCREW,
   [valveCategoryPathKey('Hex Ball Valve', 'Handle')]: VALVE_CATEGORY_SEED_TERTIARY_HANDLE,
   [valveCategoryPathKey('Key Ball Valve', 'Key Body')]: VALVE_CATEGORY_SEED_TERTIARY_LOK_ONLY,
   [valveCategoryPathKey('Key Ball Valve', 'Ball')]: VALVE_CATEGORY_SEED_TERTIARY_BALL,
   [valveCategoryPathKey('Key Ball Valve', 'Insert')]: VALVE_CATEGORY_SEED_TERTIARY_KEY_INSERT_LOK,
   [valveCategoryPathKey('Key Ball Valve', 'Stem')]: VALVE_CATEGORY_SEED_TERTIARY_STEM,
+  [valveCategoryPathKey('Key Ball Valve', 'Set Screw')]: VALVE_CATEGORY_SEED_TERTIARY_SET_SCREW,
   [valveCategoryPathKey('Key Ball Valve', 'Key Handle')]: VALVE_CATEGORY_SEED_TERTIARY_KEY_HANDLE,
 };

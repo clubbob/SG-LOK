@@ -14,6 +14,8 @@ Console에 `valveAssemblyCompletions` 규칙이 없어도 완료 목록은 동�
 
 클라이언트에서 이 컬렉션을 직접 읽을 경우에만 아래 `match`를 `valveAssemblySchedules` **아래**에 추가하고 **게시**하세요.
 
+**관리자 조립 계획 현황**(`/admin/valve/assembly-schedule-status`)은 조립 일정을 **`GET /api/admin/valve/assembly-schedules`** 로 불러옵니다(완료 목록과 동일). Console에 `valveAssemblySchedules` 규칙이 없어도 **관리자 현황**은 동작합니다. **일반 사용자** 현황(`/valve/assembly-schedule-status`)은 Firestore 클라이언트 구독이므로 `valveAssemblySchedules` **read** 규칙(`request.auth != null`)이 필요합니다.
+
 ```javascript
     match /valveAssemblyCompletions/{completionId} {
       allow read: if request.auth != null;
@@ -22,6 +24,8 @@ Console에 `valveAssemblyCompletions` 규칙이 없어도 완료 목록은 동�
 ```
 
 ## 자재재고 현황 (`valveMaterialStockBalances`) 권한 오류 — 빠른 수정
+
+**이용자 자재 재고 현황**(`/valve/stock`)은 관리자와 동일한 집계를 **`GET /api/valve/material-stock-balances`**(로그인 ID 토큰)로 불러옵니다. Console에 `valveMaterialStockBalances` **read** 규칙이 없어도 이용자 화면은 동작합니다.
 
 **자재재고 현황**·**입출고 등록**(잔고 갱신)에서 `Missing or insufficient permissions`가 나면, Console 규칙에 아래 `match`가 **없는 것**이 대부분입니다. `valveMaterialReceipts` 블록 **아래**에 추가하고 **게시**하세요.
 

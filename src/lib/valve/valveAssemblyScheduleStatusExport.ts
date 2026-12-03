@@ -4,9 +4,8 @@ import * as XLSX from 'xlsx';
 import {
   assemblyScheduleCompletedQuantity,
   assemblyScheduleRemainingQuantity,
-  completionRowCompletedQuantity,
-  completionRowPlannedQuantity,
   completionRowRemainingQuantity,
+  completionRowUncompletedBeforeEntry,
   type ValveAssemblyCompletion,
 } from '@/lib/valve/valveAssemblyCompletion';
 import {
@@ -19,8 +18,10 @@ import {
   valveExcelFilenamePrefix,
   valveExcelSheetWithMetaRows,
 } from '@/lib/valve/valveExcelExportMeta';
-import { VALVE_PRODUCT_COMPOSITION } from '@/lib/valve/valveProductComposition';
-import { assemblyScheduleSpecSummaryLine } from '@/lib/valve/valveMaterialStock';
+import {
+  VALVE_ASSEMBLY_LIST_HEADERS,
+} from '@/lib/valve/valveProductComposition';
+import { assemblyScheduleSpecPartCells } from '@/lib/valve/valveMaterialStock';
 
 const PLAN_LIST_TITLE = '조립 계획 목록';
 const COMPLETION_LIST_TITLE = '조립 완료 목록';
@@ -76,29 +77,38 @@ function buildPlanExportRows(
   primaryCategories: ValveMaterialCategory[],
   allCategories: ValveMaterialCategory[]
 ): object[] {
+  const H = VALVE_ASSEMBLY_LIST_HEADERS;
   return schedules.map((row, index) => {
     const completed = assemblyScheduleCompletedQuantity(row);
     const remaining = assemblyScheduleRemainingQuantity(row);
+    const specParts = assemblyScheduleSpecPartCells({
+      body: row.bodyCategoryId
+        ? categoryLabel(allCategories, row.bodyCategoryId)
+        : legacySpecLabel(allCategories, row),
+      insert: row.insertCategoryId ? categoryLabel(allCategories, row.insertCategoryId) : '',
+      ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
+      stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
+      moodBolt: row.moodBoltCategoryId ? categoryLabel(allCategories, row.moodBoltCategoryId) : '',
+      handle: row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : '',
+      color: row.handleColorCategoryId ? categoryLabel(allCategories, row.handleColorCategoryId) : '',
+    });
     return {
-      No: schedules.length - index,
+      No: index + 1,
       등록일: formatCreatedDateCompact(row.createdAtMs),
       목적: VALVE_ASSEMBLY_REASON_LABELS[row.reason],
       고객사: row.customerOrderRef,
+      [H.valveType]: categoryLabel(primaryCategories, row.primaryCategoryId),
       '제품 코드': row.valveModel,
       계획: row.quantity,
       완료: completed,
       잔여: remaining,
-      [VALVE_PRODUCT_COMPOSITION.valveType]: categoryLabel(primaryCategories, row.primaryCategoryId),
-      사양: assemblyScheduleSpecSummaryLine({
-        body: row.bodyCategoryId
-          ? categoryLabel(allCategories, row.bodyCategoryId)
-          : legacySpecLabel(allCategories, row),
-        insert: row.insertCategoryId ? categoryLabel(allCategories, row.insertCategoryId) : '',
-        ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
-        stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
-        handle: row.handleCategoryId ? categoryLabel(allCategories, row.handleCategoryId) : '',
-        color: row.handleColorCategoryId ? categoryLabel(allCategories, row.handleColorCategoryId) : '',
-      }),
+      [H.body]: specParts.body,
+      [H.insert]: specParts.insert,
+      [H.ball]: specParts.ball,
+      [H.stem]: specParts.stem,
+      [H.moodBolt]: specParts.moodBolt,
+      [H.handle]: specParts.handle,
+      [H.color]: specParts.color,
       시작: formatPlanDateCompact(row.plannedDateStart || row.plannedDate),
       종료: formatPlanDateCompact(row.plannedDateEnd),
       비고: row.memo.trim(),
@@ -113,13 +123,13 @@ function buildCompletionExportRows(
   return completions.map((row, index) => {
     const schedule = scheduleById.get(row.assemblyScheduleId);
     return {
-      No: completions.length - index,
+      No: index + 1,
       '완료 등록일': row.completedOn ? formatPlanDateCompact(row.completedOn) : '',
       목적: VALVE_ASSEMBLY_REASON_LABELS[row.reason],
       고객사: row.customerOrderRef,
       '제품 코드': row.valveModel,
-      계획: completionRowPlannedQuantity(row, schedule),
-      완료: completionRowCompletedQuantity(row, schedule),
+      미완료: completionRowUncompletedBeforeEntry(row, schedule),
+      완료: row.quantity,
       잔여: completionRowRemainingQuantity(row, schedule),
       비고: row.memo.trim(),
     };

@@ -7,6 +7,7 @@ import {
   type ValveMaterialCategoryLevel,
 } from '@/lib/valve/valveMaterialCategory';
 import { VALVE_CATEGORY_DEFAULT_SECONDARIES_FOR_NEW_PRIMARY } from '@/lib/valve/valveMaterialCategorySeedData';
+import { mirrorSharedBallValveTertiaryAfterCreate } from '@/lib/valve/valveMaterialCategorySeed';
 
 export const dynamic = 'force-dynamic';
 
@@ -152,6 +153,9 @@ export async function POST(request: NextRequest) {
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
+    if (level === 3 && parentId) {
+      await mirrorSharedBallValveTertiaryAfterCreate(col, parentId, label, sortOrder);
+    }
     return NextResponse.json({ id: docRef.id, level, label, parentId });
   } catch (e) {
     console.error('카테고리 등록 오류:', e);
@@ -242,7 +246,8 @@ export async function PATCH(request: NextRequest) {
         updatedAt: FieldValue.serverTimestamp(),
       });
       return NextResponse.json({
-        message: '바디·인써트·볼·스탬·핸들 구성을 추가했습니다. 트리에서 사양을 입력하세요.',
+        message:
+          '바디·인써트·볼·스탬·무두볼트(Set Screw)·핸들 구성을 추가했습니다. 표에서 사양을 입력하세요.',
       });
     }
 

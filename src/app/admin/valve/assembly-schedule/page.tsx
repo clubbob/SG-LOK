@@ -14,8 +14,6 @@ import {
 } from '@/lib/valve/valveAssemblySpec';
 import { useEnsureBallAssemblyPartOptions } from '@/lib/valve/useEnsureBallAssemblyPartOptions';
 import { useAdminValveMaterialCategories } from '@/lib/valve/useAdminValveMaterialCategories';
-import {
-} from '@/lib/valve/valveMaterialCategoryClient';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
 import { valveMaterialSelectClassName, type ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import {
@@ -72,6 +70,7 @@ const EMPTY_FORM = {
   ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
+  moodBoltCategoryId: '',
   handleCategoryId: '',
   handleColorCategoryId: '',
   quantity: '',
@@ -90,6 +89,7 @@ const EMPTY_SPEC_FIELDS = {
   ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
+  moodBoltCategoryId: '',
   handleCategoryId: '',
   handleColorCategoryId: '',
 } as const;
@@ -244,6 +244,11 @@ export default function AdminValveAssemblySchedulePage() {
     const sec = findSecondaryCategory(allCategories, form.primaryCategoryId, assemblySecLabels.stem);
     return sec ? sortedChildren(allCategories, sec.id) : [];
   }, [allCategories, assemblySecLabels.stem, form.primaryCategoryId, primarySkipsSecondary]);
+
+  const moodBoltOptions = useMemo(() => {
+    if (!form.primaryCategoryId || primarySkipsSecondary) return [];
+    return assemblyTertiaryOptions(allCategories, form.primaryCategoryId, primaryLabel, 'moodBolt');
+  }, [allCategories, form.primaryCategoryId, primaryLabel, primarySkipsSecondary]);
 
   const handleOptions = useMemo(() => {
     if (!form.primaryCategoryId || primarySkipsSecondary) return [];
@@ -410,6 +415,10 @@ export default function AdminValveAssemblySchedulePage() {
         setError(`${VALVE_ASSEMBLY_FORM_LABELS.stem} 사양을 선택해 주세요.`);
         return false;
       }
+      if (!form.moodBoltCategoryId) {
+        setError(`${VALVE_ASSEMBLY_FORM_LABELS.moodBolt} 사양을 선택해 주세요.`);
+        return false;
+      }
       if (!form.handleCategoryId) {
         setError(`${VALVE_ASSEMBLY_FORM_LABELS.handle} 사양을 선택해 주세요.`);
         return false;
@@ -422,6 +431,7 @@ export default function AdminValveAssemblySchedulePage() {
           ballCategoryId: form.ballCategoryId,
           insertCategoryId: form.insertCategoryId,
           stemCategoryId: form.stemCategoryId,
+          moodBoltCategoryId: form.moodBoltCategoryId,
           handleCategoryId: form.handleCategoryId,
           handleColorCategoryId: form.handleColorCategoryId,
         },
@@ -453,6 +463,7 @@ export default function AdminValveAssemblySchedulePage() {
     ballCategoryId: primarySkipsSecondary ? null : form.ballCategoryId || null,
     insertCategoryId: primarySkipsSecondary ? null : form.insertCategoryId || null,
     stemCategoryId: primarySkipsSecondary ? null : form.stemCategoryId || null,
+    moodBoltCategoryId: primarySkipsSecondary ? null : form.moodBoltCategoryId || null,
     handleCategoryId: primarySkipsSecondary ? null : form.handleCategoryId || null,
     handleColorCategoryId: primarySkipsSecondary ? null : form.handleColorCategoryId || null,
     quantity: Number.parseInt(form.quantity, 10),
@@ -520,6 +531,7 @@ export default function AdminValveAssemblySchedulePage() {
       ballCategoryId: row.ballCategoryId ?? '',
       insertCategoryId: row.insertCategoryId ?? '',
       stemCategoryId: row.stemCategoryId ?? '',
+      moodBoltCategoryId: row.moodBoltCategoryId ?? '',
       handleCategoryId: row.handleCategoryId ?? '',
       handleColorCategoryId: row.handleColorCategoryId ?? '',
       quantity: String(row.quantity),
@@ -735,7 +747,7 @@ export default function AdminValveAssemblySchedulePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8">
             <div>
               <label htmlFor="asm-primary" className="mb-1 block text-sm font-medium text-gray-700">
                 {VALVE_ASSEMBLY_FORM_LABELS.valveType} <span className="text-red-600">*</span>
@@ -853,6 +865,31 @@ export default function AdminValveAssemblySchedulePage() {
                             : '선택'}
                       </option>
                       {stemOptions.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="asm-mood-bolt" className="mb-1 block text-sm font-medium text-gray-700">
+                      {VALVE_ASSEMBLY_FORM_LABELS.moodBolt} <span className="text-red-600">*</span>
+                    </label>
+                    <select
+                      id="asm-mood-bolt"
+                      value={form.moodBoltCategoryId}
+                      onChange={(e) => setForm((p) => ({ ...p, moodBoltCategoryId: e.target.value }))}
+                      className={valveMaterialSelectClassName}
+                      disabled={Boolean(editingId) || !form.primaryCategoryId}
+                    >
+                      <option value="">
+                        {!form.primaryCategoryId
+                          ? `${VALVE_ASSEMBLY_FORM_LABELS.valveType} 선택 후`
+                          : moodBoltOptions.length === 0
+                            ? `${VALVE_ASSEMBLY_FORM_LABELS.moodBolt} 사양 없음`
+                            : '선택'}
+                      </option>
+                      {moodBoltOptions.map((cat) => (
                         <option key={cat.id} value={cat.id}>
                           {cat.label}
                         </option>
@@ -1127,6 +1164,9 @@ export default function AdminValveAssemblySchedulePage() {
                               : '',
                             ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
                             stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
+                            moodBolt: row.moodBoltCategoryId
+                              ? categoryLabel(allCategories, row.moodBoltCategoryId)
+                              : '',
                             handle: row.handleCategoryId
                               ? categoryLabel(allCategories, row.handleCategoryId)
                               : '',
@@ -1144,6 +1184,9 @@ export default function AdminValveAssemblySchedulePage() {
                               : '',
                             ball: row.ballCategoryId ? categoryLabel(allCategories, row.ballCategoryId) : '',
                             stem: row.stemCategoryId ? categoryLabel(allCategories, row.stemCategoryId) : '',
+                            moodBolt: row.moodBoltCategoryId
+                              ? categoryLabel(allCategories, row.moodBoltCategoryId)
+                              : '',
                             handle: row.handleCategoryId
                               ? categoryLabel(allCategories, row.handleCategoryId)
                               : '',

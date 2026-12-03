@@ -31,6 +31,7 @@ export type AssemblyScheduleOutboundSource = {
   ballCategoryId: string | null;
   insertCategoryId: string | null;
   stemCategoryId: string | null;
+  moodBoltCategoryId: string | null;
   handleCategoryId: string | null;
   handleColorCategoryId: string | null;
   quantity: number;
@@ -48,6 +49,7 @@ export function assemblyScheduleOutboundParts(
     ballCategoryId: src.ballCategoryId,
     insertCategoryId: src.insertCategoryId,
     stemCategoryId: src.stemCategoryId,
+    moodBoltCategoryId: src.moodBoltCategoryId,
     handleCategoryId: src.handleCategoryId,
     handleColorCategoryId: src.handleColorCategoryId,
   };
@@ -114,6 +116,7 @@ export function appendAssemblyScheduleMaterialOutboundsToBatch(
       ballCategoryId: src.ballCategoryId ?? '',
       insertCategoryId: src.insertCategoryId ?? '',
       stemCategoryId: src.stemCategoryId ?? '',
+      moodBoltCategoryId: src.moodBoltCategoryId ?? '',
       handleCategoryId: src.handleCategoryId ?? '',
       handleColorCategoryId: src.handleColorCategoryId ?? '',
       label: primaryLabel,

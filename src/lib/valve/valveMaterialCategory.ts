@@ -1,4 +1,7 @@
-import { assemblySecondaryLabels } from '@/lib/valve/valveAssemblySpec';
+import {
+  assemblySecondaryLabels,
+  VALVE_SET_SCREW_SECONDARY_LEGACY_DB_LABEL,
+} from '@/lib/valve/valveAssemblySpec';
 
 export const VALVE_MATERIAL_RECEIPTS_COLLECTION = 'valveMaterialReceipts';
 export const VALVE_MATERIAL_STOCK_BALANCES_COLLECTION = 'valveMaterialStockBalances';
@@ -56,7 +59,7 @@ export {
 /** 2차 목록 정렬 (DB 라벨 Body, Insert… 순 — 표시만) */
 export function valveMaterialPartTypeOrder(primaryLabel: string): string[] {
   const L = assemblySecondaryLabels(primaryLabel);
-  return [L.body, L.insert, L.ball, L.stem, L.handle];
+  return [L.body, L.insert, L.ball, L.stem, L.moodBolt, VALVE_SET_SCREW_SECONDARY_LEGACY_DB_LABEL, L.handle];
 }
 
 export function sortValveMaterialPartCategories(

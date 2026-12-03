@@ -20,6 +20,12 @@ import {
   categorySiblings,
 } from '@/lib/valve/valveMaterialCategoryAdmin';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
+import { ensureValveMaterialCategorySeedMerge } from '@/lib/valve/valveMaterialCategoryEnsureClient';
+import {
+  isBallValveSharedPrimaryProduct,
+  isSharedBallValveTertiaryMirrorSecondary,
+} from '@/lib/valve/valveMaterialBallValveShared';
+import { sortValveMaterialPartCategories } from '@/lib/valve/valveMaterialCategory';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import { valvePartCategoryDisplayName } from '@/lib/valve/valveProductComposition';
 import {
@@ -83,6 +89,17 @@ export function ValveMaterialCategoryAdminPanel({ helpText }: Props) {
 
   const showCompositionBootstrap =
     Boolean(selectedPrimary?.noComposition) && !selectedPrimaryHasCompositionChildren;
+
+  const compositionRoots = useMemo(() => {
+    if (!selectedPrimary) return [];
+    const children = categoryChildren(activeItems, selectedPrimary.id);
+    return sortValveMaterialPartCategories(selectedPrimary.label, children);
+  }, [activeItems, selectedPrimary]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void ensureValveMaterialCategorySeedMerge();
+  }, [ready]);
 
   useEffect(() => {
     if (!selectedPrimaryId && sortedPrimaries[0]) {
@@ -514,14 +531,16 @@ export function ValveMaterialCategoryAdminPanel({ helpText }: Props) {
                       ? ' · 등록 시 구성 없음 — 아래에서 기본 구성을 넣을 수 있습니다.'
                       : selectedSkipsComposition
                         ? ' · 구성 트리 없이 사용하는 제품입니다.'
-                        : ' · 표에서 구성을 펼치고 사양·세부를 추가·수정·삭제하세요.'}
+                        : isBallValveSharedPrimaryProduct(selectedPrimary.label)
+                          ? ' · 인써트·볼·스탬·무두볼트는 Hex·Key 볼밸브 공용 — 한쪽에 사양을 추가하면 다른 제품에도 동일하게 반영됩니다.'
+                          : ' · 표에서 구성을 펼치고 사양·세부를 추가·수정·삭제하세요.'}
                   </p>
                 </div>
                 <div className="max-h-[min(70vh,44rem)] overflow-y-auto overflow-x-auto p-3 sm:p-4">
                   {showCompositionBootstrap ? (
                     <div className="space-y-3 py-2">
                       <p className="text-sm text-gray-600">
-                        볼밸브형처럼 바디·인써트·볼·스탬·핸들이 필요해지면 기본 구성을 한 번에 만들 수 있습니다.
+                        볼밸브형처럼 바디·인써트·볼·스탬·무두볼트·핸들이 필요해지면 기본 구성을 한 번에 만들 수 있습니다.
                       </p>
                       <Button
                         type="button"
@@ -536,7 +555,7 @@ export function ValveMaterialCategoryAdminPanel({ helpText }: Props) {
                     <p className="text-sm text-gray-500 py-4">이 제품은 2차 구성(바디·인써트 등) 없이 사용합니다.</p>
                   ) : (
                     <CategoryTree
-                      roots={categoryChildren(activeItems, selectedPrimary.id)}
+                      roots={compositionRoots}
                       activeItems={activeItems}
                       disabled={saving}
                       onMove={moveSibling}
@@ -893,6 +912,11 @@ function CategoryTableRows({
                   onClick={() => setEditing(true)}
                 >
                   {displayNodeLabel(node)}
+                  {isSharedBallValveTertiaryMirrorSecondary(node.label) ? (
+                    <span className="ml-1.5 rounded bg-indigo-100 px-1 py-0.5 text-[10px] font-medium text-indigo-800">
+                      공용
+                    </span>
+                  ) : null}
                 </button>
               ) : null}
             </div>

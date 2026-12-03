@@ -82,11 +82,12 @@ export type ValveAssemblyScheduleStatus =
 export type ValveAssemblySchedule = {
   id: string;
   primaryCategoryId: string;
-  /** 조립 사양 — Body·Ball·Insert·Stem·Handle·Handle 색 (카테고리 id) */
+  /** 조립 사양 — Body·Ball·Insert·Stem·Set Screw·Handle·Handle 색 (카테고리 id) */
   bodyCategoryId: string | null;
   ballCategoryId: string | null;
   insertCategoryId: string | null;
   stemCategoryId: string | null;
+  moodBoltCategoryId: string | null;
   handleCategoryId: string | null;
   handleColorCategoryId: string | null;
   /** 이전 단일 경로 저장분(호환) */

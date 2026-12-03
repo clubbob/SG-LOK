@@ -1,4 +1,8 @@
-import { assemblySecondaryLabels, findSecondaryCategory } from '@/lib/valve/valveAssemblySpec';
+import {
+  assemblySecondaryLabels,
+  findSecondaryCategory,
+  isSetScrewSecondaryDbLabel,
+} from '@/lib/valve/valveAssemblySpec';
 import type { ValveMaterialCategory } from '@/lib/valve/valveMaterialCategory';
 import type { ValveMaterialStockRow } from '@/lib/valve/valveMaterialStock';
 import type { ValveMaterialStockFilterOptions } from '@/lib/valve/valveMaterialStock';
@@ -10,6 +14,7 @@ export type CategoryAssemblyForm = {
   ballCategoryId: string;
   insertCategoryId: string;
   stemCategoryId: string;
+  moodBoltCategoryId: string;
   handleCategoryId: string;
   handleColorCategoryId: string;
   label: string;
@@ -21,12 +26,13 @@ export const EMPTY_CATEGORY_ASSEMBLY_FORM: CategoryAssemblyForm = {
   ballCategoryId: '',
   insertCategoryId: '',
   stemCategoryId: '',
+  moodBoltCategoryId: '',
   handleCategoryId: '',
   handleColorCategoryId: '',
   label: '',
 };
 
-export type AssemblyPartBranch = 'body' | 'ball' | 'insert' | 'stem' | 'handle';
+export type AssemblyPartBranch = 'body' | 'ball' | 'insert' | 'stem' | 'moodBolt' | 'handle';
 
 export function categoryAncestorChain(
   items: ValveMaterialCategory[],
@@ -47,6 +53,7 @@ export function categoryListAnchorId(form: CategoryAssemblyForm): string {
   return (
     form.handleColorCategoryId ||
     form.handleCategoryId ||
+    form.moodBoltCategoryId ||
     form.stemCategoryId ||
     form.insertCategoryId ||
     form.ballCategoryId ||
@@ -81,6 +88,7 @@ export function categoryRowToAssemblyForm(
       | 'ballCategoryId'
       | 'insertCategoryId'
       | 'stemCategoryId'
+      | 'moodBoltCategoryId'
       | 'handleCategoryId'
   ) => {
     if (row.level === 3) form[field] = row.id;
@@ -91,6 +99,7 @@ export function categoryRowToAssemblyForm(
   else if (l2.label === L.ball) putTertiary('ballCategoryId');
   else if (l2.label === L.insert) putTertiary('insertCategoryId');
   else if (l2.label === L.stem) putTertiary('stemCategoryId');
+  else if (isSetScrewSecondaryDbLabel(l2.label)) putTertiary('moodBoltCategoryId');
   else if (l2.label === L.handle) {
     putTertiary('handleCategoryId');
     if (row.level === 4) form.handleColorCategoryId = row.id;
@@ -112,6 +121,7 @@ export function categoryCreateParentId(
 
   if (form.handleColorCategoryId) return null;
   if (form.handleCategoryId) return form.handleCategoryId;
+  if (form.moodBoltCategoryId) return form.moodBoltCategoryId;
   if (form.stemCategoryId) return form.stemCategoryId;
   if (form.insertCategoryId) return form.insertCategoryId;
   if (form.ballCategoryId) return form.ballCategoryId;
@@ -123,6 +133,7 @@ export function categoryCreateParentId(
     ball: 'ball',
     insert: 'insert',
     stem: 'stem',
+    moodBolt: 'moodBolt',
     handle: 'handle',
   };
   if (activeBranch) {
@@ -138,6 +149,7 @@ const BRANCH_FORM_LABEL: Record<AssemblyPartBranch, string> = {
   insert: VALVE_ASSEMBLY_FORM_LABELS.insert,
   ball: VALVE_ASSEMBLY_FORM_LABELS.ball,
   stem: VALVE_ASSEMBLY_FORM_LABELS.stem,
+  moodBolt: VALVE_ASSEMBLY_FORM_LABELS.moodBolt,
   handle: VALVE_ASSEMBLY_FORM_LABELS.handle,
 };
 
@@ -173,7 +185,7 @@ export function resolveCategoryCreateParent(
     return {
       parentId: null,
       blockReason:
-        '「무엇을 추가할까요?」에서 바디·인써트·볼·스탬·핸들·색상 중 하나를 먼저 선택해 주세요.',
+        '「무엇을 추가할까요?」에서 바디·인써트·볼·스탬·무두볼트·핸들·색상 중 하나를 먼저 선택해 주세요.',
     };
   }
   return { parentId };
@@ -185,6 +197,7 @@ export type CategoryAssemblyColumns = {
   ball: string;
   insert: string;
   stem: string;
+  moodBolt: string;
   handle: string;
   color: string;
 };
@@ -201,6 +214,7 @@ export function categoryPathAssemblyColumns(
     ball: '',
     insert: '',
     stem: '',
+    moodBolt: '',
     handle: '',
     color: '',
   };
@@ -223,6 +237,7 @@ export function categoryPathAssemblyColumns(
   else if (l2.label === L.ball) cols.ball = specLabel;
   else if (l2.label === L.insert) cols.insert = specLabel;
   else if (l2.label === L.stem) cols.stem = specLabel;
+  else if (isSetScrewSecondaryDbLabel(l2.label)) cols.moodBolt = specLabel;
   else if (l2.label === L.handle) {
     cols.handle = specLabel;
     cols.color = detailLabel;
@@ -242,6 +257,7 @@ export function assemblyBranchFromSecondaryLabel(
   if (sec === L.ball) return 'ball';
   if (sec === L.insert) return 'insert';
   if (sec === L.stem) return 'stem';
+  if (isSetScrewSecondaryDbLabel(sec)) return 'moodBolt';
   if (sec === L.handle) return 'handle';
   return null;
 }
@@ -253,6 +269,7 @@ const ADD_KIND_LABEL: Record<CategoryAddKind, string> = {
   insert: VALVE_ASSEMBLY_FORM_LABELS.insert,
   ball: VALVE_ASSEMBLY_FORM_LABELS.ball,
   stem: VALVE_ASSEMBLY_FORM_LABELS.stem,
+  moodBolt: VALVE_ASSEMBLY_FORM_LABELS.moodBolt,
   handle: VALVE_ASSEMBLY_FORM_LABELS.handle,
   color: VALVE_ASSEMBLY_FORM_LABELS.color,
 };
@@ -286,6 +303,7 @@ export function describeCategoryAddTarget(
     insert: 'insertCategoryId',
     ball: 'ballCategoryId',
     stem: 'stemCategoryId',
+    moodBolt: 'moodBoltCategoryId',
     handle: 'handleCategoryId',
   };
   const parentSpec = labelOf(form[fieldByKind[addKind] as keyof CategoryAssemblyForm] as string);
@@ -311,6 +329,7 @@ type AssemblySpecForm = Pick<
   | 'ballCategoryId'
   | 'insertCategoryId'
   | 'stemCategoryId'
+  | 'moodBoltCategoryId'
   | 'handleCategoryId'
   | 'handleColorCategoryId'
 >;
@@ -321,6 +340,7 @@ export function countAssemblyReceiptBranches(form: AssemblySpecForm): number {
   if (form.ballCategoryId) n += 1;
   if (form.insertCategoryId) n += 1;
   if (form.stemCategoryId) n += 1;
+  if (form.moodBoltCategoryId) n += 1;
   if (form.handleCategoryId || form.handleColorCategoryId) n += 1;
   return n;
 }
@@ -330,6 +350,7 @@ export function categoryAssemblyReceiptLeafId(form: AssemblySpecForm): string | 
   if (countAssemblyReceiptBranches(form) !== 1) return null;
   if (form.handleColorCategoryId) return form.handleColorCategoryId;
   if (form.handleCategoryId) return form.handleCategoryId;
+  if (form.moodBoltCategoryId) return form.moodBoltCategoryId;
   if (form.ballCategoryId) return form.ballCategoryId;
   if (form.bodyCategoryId) return form.bodyCategoryId;
   if (form.insertCategoryId) return form.insertCategoryId;
@@ -349,7 +370,7 @@ export function validateCategoryAssemblyReceiptForm(
   if (!categoryAssemblyFilterLeafId(form)) {
     return {
       ok: false,
-      message: `${movementLabel} 등록 시 바디·인써트·볼·스탬·핸들 중 최소 한 가지 사양을 선택해 주세요.`,
+      message: `${movementLabel} 등록 시 바디·인써트·볼·스탬·무두볼트·핸들 중 최소 한 가지 사양을 선택해 주세요.`,
     };
   }
   return { ok: true };
@@ -360,6 +381,7 @@ export type AssemblySpecIdsInput = {
   ballCategoryId?: string | null;
   insertCategoryId?: string | null;
   stemCategoryId?: string | null;
+  moodBoltCategoryId?: string | null;
   handleCategoryId?: string | null;
   handleColorCategoryId?: string | null;
 };
@@ -384,10 +406,16 @@ export function assemblySpecReceiptParts(
     push(ballId, 2);
   }
   push(spec.stemCategoryId, legacyFourPart ? 2 : 3);
+  const moodBoltId =
+    typeof spec.moodBoltCategoryId === 'string' ? spec.moodBoltCategoryId.trim() : '';
+  let handleOrder = legacyFourPart ? 3 : 4;
+  if (moodBoltId) {
+    push(moodBoltId, handleOrder);
+    handleOrder += 1;
+  }
   const colorId =
     typeof spec.handleColorCategoryId === 'string' ? spec.handleColorCategoryId.trim() : '';
   const handleId = typeof spec.handleCategoryId === 'string' ? spec.handleCategoryId.trim() : '';
-  const handleOrder = legacyFourPart ? 3 : 4;
   if (colorId) {
     push(colorId, handleOrder);
   } else if (handleId) {
@@ -445,9 +473,9 @@ export function handleReceiptRequiresColorPair(
   return handleCategoryLabelRequiresColorTogether(handle.label);
 }
 
-export type AssemblyReceiptPartSlot = 'body' | 'ball' | 'insert' | 'stem' | 'handle';
+export type AssemblyReceiptPartSlot = 'body' | 'ball' | 'insert' | 'stem' | 'moodBolt' | 'handle';
 
-/** 전표 재고 경로가 바디·인써트·볼·스템·핸들 중 어디인지 */
+/** 전표 재고 경로가 바디·인써트·볼·스템·무두볼트·핸들 중 어디인지 */
 export function receiptDocAssemblyPartSlot(
   primaryCategoryLabel: string,
   secondaryCategoryLabel: string
@@ -458,6 +486,7 @@ export function receiptDocAssemblyPartSlot(
   if (sec === L.ball) return 'ball';
   if (sec === L.insert) return 'insert';
   if (sec === L.stem) return 'stem';
+  if (isSetScrewSecondaryDbLabel(sec)) return 'moodBolt';
   if (sec === L.handle) return 'handle';
   return null;
 }
@@ -483,7 +512,7 @@ export function validateCategoryAssemblyMultiReceiptSubmit(
 ): { ok: true } | { ok: false; message: string } {
   const leafIds = categoryAssemblyReceiptLeafIds(form);
   if (leafIds.length === 0) {
-    return { ok: false, message: '바디·인써트·볼·스탬·핸들 중 입·출고할 품목을 선택하세요.' };
+    return { ok: false, message: '바디·인써트·볼·스탬·무두볼트·핸들 중 입·출고할 품목을 선택하세요.' };
   }
   if (handleReceiptRequiresColorPair(form, categories) && !form.handleColorCategoryId.trim()) {
     return {
@@ -517,11 +546,12 @@ export function validateAssemblyScheduleMaterialOutbound(
   const ball = typeof spec.ballCategoryId === 'string' ? spec.ballCategoryId.trim() : '';
   const insert = typeof spec.insertCategoryId === 'string' ? spec.insertCategoryId.trim() : '';
   const stem = typeof spec.stemCategoryId === 'string' ? spec.stemCategoryId.trim() : '';
+  const moodBolt = typeof spec.moodBoltCategoryId === 'string' ? spec.moodBoltCategoryId.trim() : '';
   const handle = typeof spec.handleCategoryId === 'string' ? spec.handleCategoryId.trim() : '';
-  if (!body || !ball || !insert || !stem || !handle) {
+  if (!body || !ball || !insert || !stem || !moodBolt || !handle) {
     return {
       ok: false,
-      message: '조립 사양(바디·인써트·볼·스템·핸들)을 모두 선택해 주세요.',
+      message: '조립 사양(바디·인써트·볼·스탬·무두볼트·핸들)을 모두 선택해 주세요.',
     };
   }
   const color = typeof spec.handleColorCategoryId === 'string' ? spec.handleColorCategoryId.trim() : '';
@@ -532,6 +562,7 @@ export function validateAssemblyScheduleMaterialOutbound(
       ballCategoryId: ball,
       insertCategoryId: insert,
       stemCategoryId: stem,
+      moodBoltCategoryId: moodBolt,
       handleCategoryId: handle,
       handleColorCategoryId: color,
     },
@@ -556,8 +587,12 @@ export function validateAssemblyScheduleMaterialOutbound(
     };
   }
   const parts = assemblySpecReceiptParts(spec);
-  if (parts.length !== 5) {
-    return { ok: false, message: '조립 출고에 필요한 구성 경로(5종)를 확인하지 못했습니다.' };
+  const expectedPartCount = moodBolt ? 6 : 5;
+  if (parts.length !== expectedPartCount) {
+    return {
+      ok: false,
+      message: `조립 출고에 필요한 구성 경로(${expectedPartCount}종)를 확인하지 못했습니다.`,
+    };
   }
   for (const { leafId } of parts) {
     if (!categoryReceiptPathFromLeaf(categories, leafId)) {
@@ -573,6 +608,7 @@ const emptyPartDisplayColumns = (valveType: string): CategoryAssemblyColumns => 
   ball: '',
   insert: '',
   stem: '',
+  moodBolt: '',
   handle: '',
   color: '',
 });
@@ -587,6 +623,7 @@ export function assemblySchedulePartDisplayBySlot(
   if (slot === 'insert') return { ...base, insert: full.insert };
   if (slot === 'ball') return { ...base, ball: full.ball };
   if (slot === 'stem') return { ...base, stem: full.stem };
+  if (slot === 'moodBolt') return { ...base, moodBolt: full.moodBolt };
   return { ...base, handle: full.handle, color: full.color };
 }
 
@@ -597,17 +634,27 @@ export function assemblySchedulePartDisplayColumns(
   usesBallPart = true
 ): CategoryAssemblyColumns {
   const base = emptyPartDisplayColumns(full.valveType);
+  const hasMood = Boolean(full.moodBolt?.trim());
   if (!usesBallPart) {
     if (assemblyPartOrder === 0) return { ...base, body: full.body };
     if (assemblyPartOrder === 1) return { ...base, insert: full.insert };
     if (assemblyPartOrder === 2) return { ...base, stem: full.stem };
-    return { ...base, handle: full.handle, color: full.color };
+    if (assemblyPartOrder === 3) {
+      if (hasMood) return { ...base, moodBolt: full.moodBolt };
+      return { ...base, handle: full.handle, color: full.color };
+    }
+    if (assemblyPartOrder === 4) return { ...base, handle: full.handle, color: full.color };
+    return base;
   }
   if (assemblyPartOrder === 0) return { ...base, body: full.body };
   if (assemblyPartOrder === 1) return { ...base, insert: full.insert };
   if (assemblyPartOrder === 2) return { ...base, ball: full.ball };
   if (assemblyPartOrder === 3) return { ...base, stem: full.stem };
-  if (assemblyPartOrder === 4) return { ...base, handle: full.handle, color: full.color };
+  if (assemblyPartOrder === 4) {
+    if (hasMood) return { ...base, moodBolt: full.moodBolt };
+    return { ...base, handle: full.handle, color: full.color };
+  }
+  if (assemblyPartOrder === 5) return { ...base, handle: full.handle, color: full.color };
   return base;
 }
 
@@ -624,6 +671,7 @@ export function categoryAssemblyFormDisplayColumns(
     ball: form.ballCategoryId ? labelOf(form.ballCategoryId) : '',
     insert: form.insertCategoryId ? labelOf(form.insertCategoryId) : '',
     stem: form.stemCategoryId ? labelOf(form.stemCategoryId) : '',
+    moodBolt: form.moodBoltCategoryId ? labelOf(form.moodBoltCategoryId) : '',
     handle: form.handleCategoryId ? labelOf(form.handleCategoryId) : '',
     color: form.handleColorCategoryId ? labelOf(form.handleColorCategoryId) : '',
   };
@@ -633,6 +681,7 @@ export function categoryAssemblyFormDisplayColumns(
 export function categoryAssemblyFilterLeafId(form: AssemblySpecForm): string | null {
   if (form.handleColorCategoryId) return form.handleColorCategoryId;
   if (form.handleCategoryId) return form.handleCategoryId;
+  if (form.moodBoltCategoryId) return form.moodBoltCategoryId;
   if (form.stemCategoryId) return form.stemCategoryId;
   if (form.insertCategoryId) return form.insertCategoryId;
   if (form.ballCategoryId) return form.ballCategoryId;
@@ -702,6 +751,7 @@ export function mergeCategoryAssemblyColumns(
     ball: '',
     insert: '',
     stem: '',
+    moodBolt: '',
     handle: '',
     color: '',
   };
@@ -711,6 +761,7 @@ export function mergeCategoryAssemblyColumns(
     if (cols.ball) merged.ball = cols.ball;
     if (cols.insert) merged.insert = cols.insert;
     if (cols.stem) merged.stem = cols.stem;
+    if (cols.moodBolt) merged.moodBolt = cols.moodBolt;
     if (cols.handle) merged.handle = cols.handle;
     if (cols.color) merged.color = cols.color;
   }
@@ -729,6 +780,7 @@ export function receiptLabelsToAssemblyColumns(
     ball: '',
     insert: '',
     stem: '',
+    moodBolt: '',
     handle: '',
     color: '',
   };
@@ -739,6 +791,7 @@ export function receiptLabelsToAssemblyColumns(
   else if (secondaryCategory === L.ball) cols.ball = tertiaryCategory;
   else if (secondaryCategory === L.insert) cols.insert = tertiaryCategory;
   else if (secondaryCategory === L.stem) cols.stem = tertiaryCategory;
+  else if (isSetScrewSecondaryDbLabel(secondaryCategory)) cols.moodBolt = tertiaryCategory;
   else if (secondaryCategory === L.handle) {
     cols.handle = tertiaryCategory;
     cols.color = quaternaryCategory;

@@ -82,12 +82,9 @@ export function valveAssemblyCompletionFromFirestore(
   };
 }
 
+/** 화면·엑셀 — 완료일·등록 시각 오름차순(먼저 등록된 것이 위) */
 export function sortValveAssemblyCompletions(items: ValveAssemblyCompletion[]): ValveAssemblyCompletion[] {
-  return [...items].sort((a, b) => {
-    const byDate = b.completedOn.localeCompare(a.completedOn);
-    if (byDate !== 0) return byDate;
-    return b.createdAtMs - a.createdAtMs || b.id.localeCompare(a.id);
-  });
+  return sortAssemblyCompletionsChronological(items);
 }
 
 export function assemblyScheduleCompletedQuantity(
@@ -140,6 +137,68 @@ export function completionRowRemainingQuantity(
   if (schedule) return assemblyScheduleRemainingQuantity(schedule);
   const plan = completionRowPlannedQuantity(row, schedule);
   return Math.max(0, plan - row.quantity);
+}
+
+/** 조립 완료 목록 — 해당 등록 직전 미완료(계획 − 이전 누적 완료) */
+export function completionRowUncompletedBeforeEntry(
+  row: ValveAssemblyCompletion,
+  schedule: Pick<ValveAssemblySchedule, 'quantity' | 'completedQuantity'> | undefined
+): number {
+  const plan = completionRowPlannedQuantity(row, schedule);
+  if (row.scheduleCompletedQuantityAfter != null) {
+    const completedBefore = Math.max(0, row.scheduleCompletedQuantityAfter - row.quantity);
+    return Math.max(0, plan - completedBefore);
+  }
+  return plan;
+}
+
+/** 동일 조립 계획 내 완료 등록 — 누적 스냅샷 재계산용 시간순 */
+export function sortAssemblyCompletionsChronological(
+  items: ValveAssemblyCompletion[]
+): ValveAssemblyCompletion[] {
+  return [...items].sort((a, b) => {
+    const byDate = a.completedOn.localeCompare(b.completedOn);
+    if (byDate !== 0) return byDate;
+    return a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id);
+  });
+}
+
+export type AssemblyCompletionSnapshotPatch = {
+  id: string;
+  plannedQuantity: number;
+  scheduleCompletedQuantityAfter: number;
+  scheduleRemainingQuantityAfter: number;
+};
+
+/** 완료 등록 수량 합계·행별 스냅샷·계획 상태 */
+export function buildAssemblyCompletionSnapshotsForSchedule(
+  plannedQty: number,
+  completions: ValveAssemblyCompletion[],
+  currentStatus: ValveAssemblyScheduleStatus
+): {
+  completedTotal: number;
+  snapshots: AssemblyCompletionSnapshotPatch[];
+  nextStatus: ValveAssemblyScheduleStatus;
+} {
+  const planned = Math.max(0, Math.floor(plannedQty));
+  const sorted = sortAssemblyCompletionsChronological(completions);
+  let running = 0;
+  const snapshots: AssemblyCompletionSnapshotPatch[] = [];
+  for (const row of sorted) {
+    const qty = Math.max(0, Math.floor(row.quantity));
+    running += qty;
+    snapshots.push({
+      id: row.id,
+      plannedQuantity: planned,
+      scheduleCompletedQuantityAfter: running,
+      scheduleRemainingQuantityAfter: Math.max(0, planned - running),
+    });
+  }
+  return {
+    completedTotal: running,
+    snapshots,
+    nextStatus: deriveAssemblyScheduleStatusAfterCompletion(planned, running, currentStatus),
+  };
 }
 
 export function filterCompletionsByCompletedOnRange(

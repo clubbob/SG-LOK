@@ -20,7 +20,7 @@ export function downloadValveMaterialStockXlsx(rows: ValveMaterialStockRow[], fi
     const display = valveMaterialStockRowTableDisplay(row);
     const adjustmentNet = valveMaterialStockAdjustmentNet(row);
     return {
-      No: rows.length - index,
+      No: index + 1,
       [VALVE_PRODUCT_COMPOSITION.valveType]: display.product,
       부품: display.part,
       사양: display.spec,

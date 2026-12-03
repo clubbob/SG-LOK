@@ -17,8 +17,31 @@ import {
 import { deleteAssemblyScheduleFully } from '@/lib/valve/valveAssemblyScheduleDelete';
 import { validateAssemblyScheduleMaterialOutbound } from '@/lib/valve/valveMaterialCategoryAssemblyUi';
 import { valveMaterialPrimarySkipsSecondary } from '@/lib/valve/valveMaterialCategorySeedData';
+import { parseValveAssemblyScheduleDoc } from '@/lib/valve/valveAssemblyScheduleClient';
 
 export const dynamic = 'force-dynamic';
+
+/** 관리자 — 활성 조립 일정 목록 (Admin SDK, Firestore 보안 규칙 우회) */
+export async function GET(request: NextRequest) {
+  const admin = await verifyApiAdmin(request);
+  if (!admin) {
+    return NextResponse.json({ message: '관리자 권한이 필요합니다.' }, { status: 403 });
+  }
+
+  try {
+    const snap = await getAdminDb()
+      .collection(VALVE_ASSEMBLY_SCHEDULES_COLLECTION)
+      .where('active', '==', true)
+      .get();
+    const items = snap.docs.map((d) =>
+      parseValveAssemblyScheduleDoc(d.id, d.data() as Record<string, unknown>)
+    );
+    return NextResponse.json({ items });
+  } catch (e) {
+    console.error('조립 일정 목록 API 오류:', e);
+    return NextResponse.json({ message: '조립 일정 목록을 불러오지 못했습니다.' }, { status: 500 });
+  }
+}
 
 function parseReason(raw: unknown): ValveAssemblyScheduleReason | null {
   if (raw === 'order' || raw === 'stock') return raw;
@@ -121,6 +144,7 @@ export async function POST(request: NextRequest) {
   const ballCategoryId = optionalId(body.ballCategoryId);
   const insertCategoryId = optionalId(body.insertCategoryId);
   const stemCategoryId = optionalId(body.stemCategoryId);
+  const moodBoltCategoryId = optionalId(body.moodBoltCategoryId);
   const handleCategoryId = optionalId(body.handleCategoryId);
   const handleColorCategoryId = optionalId(body.handleColorCategoryId);
 
@@ -139,6 +163,7 @@ export async function POST(request: NextRequest) {
           ballCategoryId,
           insertCategoryId,
           stemCategoryId,
+          moodBoltCategoryId,
           handleCategoryId,
           handleColorCategoryId,
         },
@@ -160,6 +185,7 @@ export async function POST(request: NextRequest) {
       ballCategoryId,
       insertCategoryId,
       stemCategoryId,
+      moodBoltCategoryId,
       handleCategoryId,
       handleColorCategoryId,
       secondaryCategoryId: null,
@@ -193,6 +219,7 @@ export async function POST(request: NextRequest) {
           ballCategoryId,
           insertCategoryId,
           stemCategoryId,
+          moodBoltCategoryId,
           handleCategoryId,
           handleColorCategoryId,
           quantity,
@@ -209,6 +236,7 @@ export async function POST(request: NextRequest) {
         ballCategoryId,
         insertCategoryId,
         stemCategoryId,
+        moodBoltCategoryId,
         handleCategoryId,
         handleColorCategoryId,
         quantity,
@@ -334,6 +362,7 @@ export async function PATCH(request: NextRequest) {
   if (body.ballCategoryId !== undefined) updates.ballCategoryId = optionalId(body.ballCategoryId);
   if (body.insertCategoryId !== undefined) updates.insertCategoryId = optionalId(body.insertCategoryId);
   if (body.stemCategoryId !== undefined) updates.stemCategoryId = optionalId(body.stemCategoryId);
+  if (body.moodBoltCategoryId !== undefined) updates.moodBoltCategoryId = optionalId(body.moodBoltCategoryId);
   if (body.handleCategoryId !== undefined) updates.handleCategoryId = optionalId(body.handleCategoryId);
   if (body.handleColorCategoryId !== undefined) {
     updates.handleColorCategoryId = optionalId(body.handleColorCategoryId);
@@ -417,6 +446,10 @@ export async function PATCH(request: NextRequest) {
           updates.stemCategoryId !== undefined
             ? optionalId(updates.stemCategoryId)
             : optionalId(existing.stemCategoryId),
+        moodBoltCategoryId:
+          updates.moodBoltCategoryId !== undefined
+            ? optionalId(updates.moodBoltCategoryId)
+            : optionalId(existing.moodBoltCategoryId),
         handleCategoryId:
           updates.handleCategoryId !== undefined
             ? optionalId(updates.handleCategoryId)

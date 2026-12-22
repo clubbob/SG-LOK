@@ -24,8 +24,6 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
       required,
       onClick,
       onFocus,
-      onMouseDown,
-      onPointerDown,
       ...props
     },
     ref
@@ -34,29 +32,11 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     const inputId = id || generatedId;
     const isDate = type === 'date';
 
-    const openPickerIfDate = (el: HTMLInputElement, defaultPrevented: boolean) => {
-      if (isDate && !defaultPrevented) {
-        tryOpenDatePicker(el);
-      }
-    };
-
-    const handlePointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
-      onPointerDown?.(e);
-      if (isDate && e.button === 0) {
-        openPickerIfDate(e.currentTarget, e.defaultPrevented);
-      }
-    };
-
-    const handleMouseDown = (e: React.MouseEvent<HTMLInputElement>) => {
-      onMouseDown?.(e);
-      if (isDate) {
-        openPickerIfDate(e.currentTarget, e.defaultPrevented);
-      }
-    };
-
     const handleClick = (e: React.MouseEvent<HTMLInputElement>) => {
       onClick?.(e);
-      openPickerIfDate(e.currentTarget, e.defaultPrevented);
+      if (isDate && !e.defaultPrevented) {
+        tryOpenDatePicker(e.currentTarget);
+      }
     };
 
 
@@ -83,8 +63,6 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           id={inputId}
           required={required}
           {...props}
-          onPointerDown={isDate ? handlePointerDown : onPointerDown}
-          onMouseDown={isDate ? handleMouseDown : onMouseDown}
           onClick={isDate ? handleClick : onClick}
           onFocus={onFocus}
           value={props.value !== undefined ? props.value : ''}

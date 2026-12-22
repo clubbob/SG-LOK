@@ -11,6 +11,12 @@ export const listProductionIssueTdClass = listRegistrationTdClass;
 
 export const LIST_SUMMARY_COLUMN_COUNT = 11;
 
+export const LIST_SUMMARY_COLUMN_COUNT_WITH_SELECTION = LIST_SUMMARY_COLUMN_COUNT + 1;
+
+export function getListSummaryColumnCount(withSelectionColumn: boolean): number {
+  return withSelectionColumn ? LIST_SUMMARY_COLUMN_COUNT_WITH_SELECTION : LIST_SUMMARY_COLUMN_COUNT;
+}
+
 /** 열 너비 합 100% — 우측 빈 틈 방지 */
 export const LIST_SUMMARY_COLGROUP = (
   <colgroup>
@@ -25,6 +31,23 @@ export const LIST_SUMMARY_COLGROUP = (
     <col style={{ width: '6%' }} />
     <col style={{ width: '7%' }} />
     <col style={{ width: '11.5%' }} />
+  </colgroup>
+);
+
+export const LIST_SUMMARY_COLGROUP_WITH_SELECTION = (
+  <colgroup>
+    <col style={{ width: '3%' }} />
+    <col style={{ width: '3.2%' }} />
+    <col style={{ width: '6.8%' }} />
+    <col style={{ width: '9.5%' }} />
+    <col style={{ width: '12.5%' }} />
+    <col style={{ width: '6.8%' }} />
+    <col style={{ width: '7.5%' }} />
+    <col style={{ width: '6.8%' }} />
+    <col style={{ width: '10.5%' }} />
+    <col style={{ width: '5.5%' }} />
+    <col style={{ width: '6.5%' }} />
+    <col style={{ width: '10.5%' }} />
   </colgroup>
 );
 

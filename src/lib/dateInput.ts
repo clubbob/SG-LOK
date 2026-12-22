@@ -1,10 +1,10 @@
 /**
  * `<input type="date">` 공통 스타일.
- * - 연·월·일 텍스트는 왼쪽에 두고, 달력 아이콘은 오른쪽 기본 크기.
- * - 필드 전체 클릭은 DateInput 등에서 showPicker로 처리 (아이콘 전체 덮기 금지).
+ * - 연·월·일 텍스트는 그대로 보이고, 투명 picker 영역으로 필드 전체 클릭 시 네이티브 달력.
+ * - showPicker는 보조(Edge·Firefox 등); WebKit은 indicator 클릭으로 열림.
  */
 export const DATE_INPUT_PICKER_CLASS =
-  'relative cursor-pointer text-gray-900 pr-9 [&::-webkit-datetime-edit-fields-wrapper]:text-gray-900 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:right-2 [&::-webkit-calendar-picker-indicator]:top-1/2 [&::-webkit-calendar-picker-indicator]:-translate-y-1/2 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer';
+  'relative cursor-pointer text-gray-900 [&::-webkit-datetime-edit-fields-wrapper]:text-gray-900 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:z-[1] [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0';
 
 export function tryOpenDatePicker(el: HTMLInputElement): void {
   if (el.disabled || el.readOnly) return;

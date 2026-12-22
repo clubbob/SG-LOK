@@ -10,7 +10,7 @@ import { formatDateShort } from '@/lib/utils';
 import { ProductionRequestStatusDetailBlock } from '@/components/production/ProductionRequestStatusDetailBlock';
 import { ProductionRequestPriorityStars } from '@/components/production/ProductionRequestPriorityStars';
 import {
-  LIST_SUMMARY_COLUMN_COUNT,
+  getListSummaryColumnCount,
   listSummaryActionsTdClass,
   listSummaryTdClass,
 } from '@/components/production/productionRequestStatusTableStyles';
@@ -22,6 +22,7 @@ export function ProductionRequestStatusTableRow({
   actions,
   onOpenMemo,
   onOpenProductionIssue,
+  selection,
 }: {
   listRow: ProductionRequestListRow;
   rowNumber: number;
@@ -29,7 +30,9 @@ export function ProductionRequestStatusTableRow({
   actions?: React.ReactNode;
   onOpenMemo: () => void;
   onOpenProductionIssue?: () => void;
+  selection?: { checked: boolean; disabled?: boolean; onCheckedChange: (checked: boolean) => void };
 }) {
+  const columnCount = getListSummaryColumnCount(Boolean(selection));
   const request = listRow.request;
   const lineRequestedDate = listRow.requestedCompletionDate ?? request.requestedCompletionDate;
   const productCodeDisplay =
@@ -48,6 +51,20 @@ export function ProductionRequestStatusTableRow({
   return (
     <>
       <tr className="bg-white">
+        {selection ? (
+          <td className={`${listSummaryTdClass} w-10`}>
+            <div className="flex justify-center">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 rounded border-gray-300"
+                checked={selection.checked}
+                disabled={selection.disabled}
+                onChange={(e) => selection.onCheckedChange(e.target.checked)}
+                aria-label={`${listRow.productName} 선택`}
+              />
+            </div>
+          </td>
+        ) : null}
         <td className={`${listSummaryTdClass} w-12 text-center tabular-nums`}>
           <div className="flex flex-col items-center gap-0.5">
             <span>{rowNumber}</span>
@@ -90,7 +107,7 @@ export function ProductionRequestStatusTableRow({
       {detailOpen ? (
         <tr className="bg-white">
           <td
-            colSpan={LIST_SUMMARY_COLUMN_COUNT}
+            colSpan={columnCount}
             className="border border-slate-400 p-0 align-top bg-white overflow-visible"
           >
             <div className="w-full overflow-x-auto overflow-y-visible [scrollbar-gutter:stable]">

@@ -22,7 +22,10 @@ import {
   downloadProductionRequestSummaryPdf,
   type ProductionRequestSummaryPdfGroup,
 } from '@/lib/production/productionRequestListPdf';
-import { removeProductionRequestProductLine } from '@/lib/production/removeProductionRequestProductLine';
+import {
+  removeProductionRequestProductLine,
+  removeProductionRequestProductLines,
+} from '@/lib/production/removeProductionRequestProductLine';
 import {
   ADMIN_PRODUCTION_REQUEST_SEARCH_PLACEHOLDER,
   EMPTY_PRODUCTION_REQUEST_PANEL_FILTERS,
@@ -125,6 +128,8 @@ function AdminProductionPageContent() {
   const itemsPerPage = 20;
   const [currentPage, setCurrentPage] = useState(1);
   const [deletingRowKey, setDeletingRowKey] = useState<string | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(() => new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [selectedMemo, setSelectedMemo] = useState<{ id: string; memo: string } | null>(null);
   const [selectedProductionIssue, setSelectedProductionIssue] = useState<string | null>(null);
   const [approvingListRow, setApprovingListRow] = useState<ProductionRequestListRow | null>(null);
@@ -360,6 +365,41 @@ function AdminProductionPageContent() {
     [requests]
   );
 
+  const allListRowsSelected =
+    listRowsForView.length > 0 &&
+    listRowsForView.every((row) => selectedRowKeys.has(row.rowKey));
+  const someListRowsSelected =
+    listRowsForView.some((row) => selectedRowKeys.has(row.rowKey)) && !allListRowsSelected;
+
+  useEffect(() => {
+    const valid = new Set(listRowsForView.map((row) => row.rowKey));
+    setSelectedRowKeys((prev) => {
+      const next = new Set([...prev].filter((key) => valid.has(key)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [listRowsForView]);
+
+  useEffect(() => {
+    setSelectedRowKeys(new Set());
+  }, [listViewTab]);
+
+  const listSelectionBusy = bulkDeleting || deletingRowKey != null || approving;
+
+  const toggleListRowSelection = (rowKey: string, checked: boolean) => {
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(rowKey);
+      else next.delete(rowKey);
+      return next;
+    });
+  };
+
+  const toggleSelectAllListRows = (checked: boolean) => {
+    setSelectedRowKeys(
+      checked ? new Set(listRowsForView.map((row) => row.rowKey)) : new Set()
+    );
+  };
+
   const handleEdit = (listRow: ProductionRequestListRow) => {
     router.push(
       `/admin/production/request?id=${listRow.request.id}&productIndex=${listRow.productIndex}`
@@ -514,6 +554,29 @@ function AdminProductionPageContent() {
     }
   };
 
+  const handleBulkDeleteLines = async () => {
+    if (selectedRowKeys.size === 0) return;
+
+    const rowsToDelete = listRowsForView.filter((row) => selectedRowKeys.has(row.rowKey));
+    const count = rowsToDelete.length;
+    const confirmMessage = `선택한 생산요청 ${count}건을 삭제하시겠습니까?\n한 요청에 여러 제품이 있는 경우 선택한 제품 줄만 삭제되며, 나머지 제품은 유지됩니다.`;
+
+    if (!confirm(confirmMessage)) return;
+
+    setBulkDeleting(true);
+    setError('');
+    try {
+      await removeProductionRequestProductLines(rowsToDelete);
+      setSelectedRowKeys(new Set());
+    } catch (error) {
+      console.error('생산요청 일괄 삭제 오류:', error);
+      const firebaseError = error as { code?: string; message?: string };
+      setError(`삭제에 실패했습니다: ${firebaseError.message || '알 수 없는 오류'}`);
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   const handleDeleteLine = async (listRow: ProductionRequestListRow) => {
     const request = listRow.request;
     const multiProduct = (request.products?.length ?? 0) > 1;
@@ -527,6 +590,12 @@ function AdminProductionPageContent() {
     setDeletingRowKey(listRow.rowKey);
     try {
       await removeProductionRequestProductLine(listRow);
+      setSelectedRowKeys((prev) => {
+        if (!prev.has(listRow.rowKey)) return prev;
+        const next = new Set(prev);
+        next.delete(listRow.rowKey);
+        return next;
+      });
     } catch (error) {
       console.error('생산요청 삭제 오류:', error);
       const firebaseError = error as { code?: string; message?: string };
@@ -628,6 +697,18 @@ function AdminProductionPageContent() {
         onHideCompletedChange={setHideCompleted}
         actions={
           <>
+            {selectedRowKeys.size > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="whitespace-nowrap text-red-600 border-red-200 hover:bg-red-50"
+                disabled={listSelectionBusy}
+                onClick={() => void handleBulkDeleteLines()}
+              >
+                {bulkDeleting ? '삭제 중…' : `선택 삭제 (${selectedRowKeys.size}건)`}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -688,13 +769,22 @@ function AdminProductionPageContent() {
             allRowsForView={listRowsForView}
             currentPage={currentPage}
             itemsPerPage={itemsPerPage}
-            renderTableRow={(listRow, rowNumber) => {
+            selection={{
+              selectedRowKeys,
+              onToggleRowKey: toggleListRowSelection,
+              allSelected: allListRowsSelected,
+              someSelected: someListRowsSelected,
+              onToggleAll: toggleSelectAllListRows,
+              disabled: listSelectionBusy,
+            }}
+            renderTableRow={(listRow, rowNumber, selectionProps) => {
               const request = listRow.request;
               return (
                 <ProductionRequestStatusSection
                   key={listRow.rowKey}
                   listRow={listRow}
                   rowNumber={rowNumber}
+                  selection={selectionProps}
                   statusBadge={
                     <span
                       className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getListRowDisplayStatusColor(listRow)}`}
@@ -709,7 +799,7 @@ function AdminProductionPageContent() {
                           <button
                             onClick={() => handleApprove(listRow)}
                             className="text-green-600 hover:text-green-800 text-sm font-medium"
-                            disabled={deletingRowKey === listRow.rowKey || approving}
+                            disabled={listSelectionBusy}
                           >
                             승인
                           </button>
@@ -719,7 +809,7 @@ function AdminProductionPageContent() {
                       <button
                         onClick={() => handleEdit(listRow)}
                         className="text-blue-600 hover:text-blue-800 text-sm font-medium"
-                        disabled={deletingRowKey === listRow.rowKey || approving}
+                        disabled={listSelectionBusy}
                       >
                         업데이트
                       </button>
@@ -727,7 +817,7 @@ function AdminProductionPageContent() {
                       <button
                         onClick={() => handleDeleteLine(listRow)}
                         className="text-red-600 hover:text-red-800 text-sm font-medium"
-                        disabled={deletingRowKey === listRow.rowKey || approving}
+                        disabled={listSelectionBusy}
                       >
                         {deletingRowKey === listRow.rowKey ? '삭제 중...' : '삭제'}
                       </button>

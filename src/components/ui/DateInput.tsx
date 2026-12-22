@@ -18,8 +18,6 @@ const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
       id,
       onClick,
       onFocus,
-      onMouseDown,
-      onPointerDown,
       required,
       ...props
     },
@@ -28,25 +26,10 @@ const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
     const generatedId = useId();
     const inputId = id || generatedId;
 
-    const openPicker = (el: HTMLInputElement, defaultPrevented: boolean) => {
-      mergeDatePickerOpenHandlers(el, defaultPrevented);
-    };
-
-    const handlePointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
-      onPointerDown?.(e);
-      if (e.button === 0) {
-        openPicker(e.currentTarget, e.defaultPrevented);
-      }
-    };
-
-    const handleMouseDown = (e: React.MouseEvent<HTMLInputElement>) => {
-      onMouseDown?.(e);
-      openPicker(e.currentTarget, e.defaultPrevented);
-    };
-
     const handleClick = (e: React.MouseEvent<HTMLInputElement>) => {
       onClick?.(e);
-      openPicker(e.currentTarget, e.defaultPrevented);
+      // 한 제스처당 한 번만 — 연속 showPicker 호출 시 Chrome에서 달력이 안 열림
+      mergeDatePickerOpenHandlers(e.currentTarget, e.defaultPrevented);
     };
 
     return (
@@ -70,8 +53,6 @@ const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
           )}
           {...props}
           value={props.value !== undefined ? props.value : ''}
-          onPointerDown={handlePointerDown}
-          onMouseDown={handleMouseDown}
           onClick={handleClick}
           onFocus={onFocus}
         />

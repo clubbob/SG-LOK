@@ -159,10 +159,6 @@ function ValveInlineDateFilter({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(INLINE_DATE_INPUT_CLASS, 'w-[9.25rem]')}
-        onPointerDown={(e) => {
-          if (e.button === 0) openPicker(e.currentTarget, e.defaultPrevented);
-        }}
-        onMouseDown={(e) => openPicker(e.currentTarget, e.defaultPrevented)}
         onClick={(e) => openPicker(e.currentTarget, e.defaultPrevented)}
       />
     </label>

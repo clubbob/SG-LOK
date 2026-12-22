@@ -20,6 +20,7 @@ import { normalizeCertificateProductsFromFirestore } from '@/lib/production/prod
 import {
   downloadProductionRequestListPdf,
   downloadProductionRequestSummaryPdf,
+  downloadProductionRequestSummaryPdfForSingleGroup,
   type ProductionRequestSummaryPdfGroup,
 } from '@/lib/production/productionRequestListPdf';
 import {
@@ -143,6 +144,7 @@ function AdminProductionPageContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [summaryPdfKind, setSummaryPdfKind] = useState<ProductionRequestSummaryPdfGroup | null>(null);
+  const [groupSummaryPdfKey, setGroupSummaryPdfKey] = useState<string | null>(null);
   const skipUrlStatusSyncRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [listViewTab, setListViewTab] = useState<ProductionRequestListViewTab>('by_request');
@@ -539,8 +541,34 @@ function AdminProductionPageContent() {
     }
   };
 
+  const summaryPdfBusy =
+    generatingPdf || summaryPdfKind != null || groupSummaryPdfKey != null;
+
+  const handleExportGroupSummaryPdf = async (
+    groupLabel: string,
+    groupKey: string,
+    groupBy: ProductionRequestSummaryPdfGroup
+  ) => {
+    if (listRowsForView.length === 0 || summaryPdfBusy) return;
+    setGroupSummaryPdfKey(groupKey);
+    setError('');
+    try {
+      await downloadProductionRequestSummaryPdfForSingleGroup(
+        listRowsForView,
+        groupBy,
+        groupLabel
+      );
+    } catch (err) {
+      console.error('묶음 PDF 생성 오류:', err);
+      const message = err instanceof Error ? err.message : '알 수 없는 오류';
+      setError(`PDF 파일 생성에 실패했습니다: ${message}`);
+    } finally {
+      setGroupSummaryPdfKey(null);
+    }
+  };
+
   const handleExportSummaryPdf = async (groupBy: ProductionRequestSummaryPdfGroup) => {
-    if (listRowsForView.length === 0 || generatingPdf || summaryPdfKind) return;
+    if (listRowsForView.length === 0 || summaryPdfBusy) return;
     setSummaryPdfKind(groupBy);
     setError('');
     try {
@@ -644,7 +672,7 @@ function AdminProductionPageContent() {
             size="sm"
             className="w-full sm:w-auto justify-center gap-2 whitespace-nowrap"
             onClick={() => void handleExportToPdf()}
-            disabled={refreshing || loadingRequests || generatingPdf || summaryPdfKind != null || progressPdfRows.length === 0}
+            disabled={refreshing || loadingRequests || summaryPdfBusy || progressPdfRows.length === 0}
           >
             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
@@ -661,7 +689,7 @@ function AdminProductionPageContent() {
             size="sm"
             className="w-full sm:w-auto justify-center gap-2 whitespace-nowrap"
             onClick={handleExportToExcel}
-            disabled={refreshing || loadingRequests || generatingPdf || summaryPdfKind != null || filteredListRows.length === 0}
+            disabled={refreshing || loadingRequests || summaryPdfBusy || filteredListRows.length === 0}
           >
             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4h16v4H4m4 4h8m-8 4h5m-1 4l-3-3h6l-3 3z" />
@@ -718,8 +746,7 @@ function AdminProductionPageContent() {
               disabled={
                 refreshing ||
                 loadingRequests ||
-                generatingPdf ||
-                summaryPdfKind != null ||
+                summaryPdfBusy ||
                 listRowsForView.length === 0
               }
             >
@@ -734,8 +761,7 @@ function AdminProductionPageContent() {
               disabled={
                 refreshing ||
                 loadingRequests ||
-                generatingPdf ||
-                summaryPdfKind != null ||
+                summaryPdfBusy ||
                 listRowsForView.length === 0
               }
             >
@@ -776,6 +802,12 @@ function AdminProductionPageContent() {
               someSelected: someListRowsSelected,
               onToggleAll: toggleSelectAllListRows,
               disabled: listSelectionBusy,
+            }}
+            groupSummaryPdf={{
+              exportingGroupKey: groupSummaryPdfKey,
+              disabled: summaryPdfBusy || listSelectionBusy,
+              onExport: ({ groupKey, groupLabel, groupBy }) =>
+                void handleExportGroupSummaryPdf(groupLabel, groupKey, groupBy),
             }}
             renderTableRow={(listRow, rowNumber, selectionProps) => {
               const request = listRow.request;

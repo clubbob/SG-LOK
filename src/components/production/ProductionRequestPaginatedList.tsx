@@ -16,6 +16,17 @@ import {
   listSummaryActionsThClass,
   listSummaryThClass,
 } from '@/components/production/productionRequestStatusTableStyles';
+import { Button } from '@/components/ui';
+
+export type ProductionRequestGroupSummaryPdfProps = {
+  exportingGroupKey: string | null;
+  disabled?: boolean;
+  onExport: (params: {
+    groupKey: string;
+    groupLabel: string;
+    groupBy: Extract<ProductionRequestListViewTab, 'by_product_group' | 'by_machine'>;
+  }) => void;
+};
 
 export type ProductionRequestListSelectionProps = {
   selectedRowKeys: Set<string>;
@@ -48,6 +59,7 @@ export function ProductionRequestPaginatedList({
   itemsPerPage,
   renderTableRow,
   selection,
+  groupSummaryPdf,
 }: {
   viewTab: ProductionRequestListViewTab;
   displayedListRows: ProductionRequestListRow[];
@@ -60,6 +72,7 @@ export function ProductionRequestPaginatedList({
     selectionProps?: { checked: boolean; disabled: boolean; onCheckedChange: (checked: boolean) => void }
   ) => React.ReactNode;
   selection?: ProductionRequestListSelectionProps;
+  groupSummaryPdf?: ProductionRequestGroupSummaryPdfProps;
 }) {
   const withSelection = Boolean(selection);
   const columnCount = getListSummaryColumnCount(withSelection);
@@ -139,10 +152,39 @@ export function ProductionRequestPaginatedList({
                       colSpan={columnCount}
                       className="border border-slate-400 px-3 py-2 text-sm font-bold uppercase tracking-wide text-gray-900"
                     >
-                      <span>{groupLabel}</span>
-                      <span className="ml-2 text-xs font-medium text-gray-500 tabular-nums">
-                        {groupCount}건
-                      </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span>{groupLabel}</span>
+                          <span className="ml-2 text-xs font-medium text-gray-500 tabular-nums normal-case">
+                            {groupCount}건
+                          </span>
+                        </div>
+                        {(viewTab === 'by_product_group' || viewTab === 'by_machine') &&
+                        groupSummaryPdf &&
+                        groupKey ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 shrink-0 bg-white px-2.5 text-xs font-semibold normal-case"
+                            disabled={
+                              groupSummaryPdf.disabled ||
+                              Boolean(groupSummaryPdf.exportingGroupKey)
+                            }
+                            onClick={() =>
+                              groupSummaryPdf.onExport({
+                                groupKey,
+                                groupLabel,
+                                groupBy: viewTab,
+                              })
+                            }
+                          >
+                            {groupSummaryPdf.exportingGroupKey === groupKey
+                              ? 'PDF 생성 중…'
+                              : 'PDF 생성'}
+                          </Button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ) : null}

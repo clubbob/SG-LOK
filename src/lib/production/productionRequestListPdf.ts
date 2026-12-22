@@ -984,6 +984,188 @@ function drawSummaryPdfProductGroupColumns(
   }
 }
 
+/** 단일 열(전체 너비) — 제품군 1개만 출력할 때 */
+function drawSummaryPdfSectionsSingleColumn(
+  doc: JsPDFInstance,
+  pageHeight: number,
+  startY: number,
+  sections: SummaryPdfSection[]
+) {
+  const colWidthsMm = summaryPdfColumnWidths(CONTENT_WIDTH_MM);
+  const tableWidthMm = colWidthsMm.reduce((sum, width) => sum + width, 0);
+  const tableHeader = tableRowToImage(summaryPdfHeaderCells(), colWidthsMm, {
+    header: true,
+    fontSizePt: SUMMARY_PDF_HEADER_FONT_PT,
+    minRowHeightMm: 5.2,
+    maxLinesPerCell: 1,
+    cellPadPx: SUMMARY_PDF_CELL_PAD_PX,
+    columnLabels: SUMMARY_PDF_COLUMNS,
+  });
+  const bottom = pageHeight - PAGE_MARGIN_Y;
+  const cursor: SummaryPdfColumnCursor = {
+    sections,
+    sectionIndex: 0,
+    rowIndex: 0,
+    headerDrawn: false,
+    y: startY,
+    x: PAGE_MARGIN_X,
+  };
+
+  const tryAdvance = (): boolean => {
+    if (cursor.sectionIndex >= cursor.sections.length) return false;
+    const section = cursor.sections[cursor.sectionIndex];
+    if (!section) return false;
+
+    if (!cursor.headerDrawn) {
+      const continued = cursor.rowIndex > 0;
+      const groupHeader = groupHeaderToImage(
+        continued ? `${section.label} (계속)` : section.label,
+        section.rows.length,
+        tableWidthMm
+      );
+      const gap =
+        !continued && cursor.sectionIndex > 0 && cursor.y > PAGE_MARGIN_Y + 0.5 ? 2 : 0;
+      const firstRow = section.rows[cursor.rowIndex];
+      const firstRowImg = firstRow
+        ? tableRowToImage(firstRow, colWidthsMm, {
+            header: false,
+            fontSizePt: SUMMARY_PDF_FONT_PT,
+            minRowHeightMm: 4.8,
+            maxLinesPerCell: 1,
+            cellPadPx: SUMMARY_PDF_CELL_PAD_PX,
+            columnLabels: SUMMARY_PDF_COLUMNS,
+          })
+        : null;
+      const needed =
+        gap + groupHeader.heightMm + tableHeader.heightMm + (firstRowImg?.heightMm ?? 0);
+      if (cursor.y + needed > bottom && cursor.y > PAGE_MARGIN_Y + 0.5) return false;
+
+      let y = cursor.y + gap;
+      doc.addImage(groupHeader.dataUrl, 'PNG', cursor.x, y, groupHeader.widthMm, groupHeader.heightMm);
+      y += groupHeader.heightMm;
+      doc.addImage(tableHeader.dataUrl, 'PNG', cursor.x, y, tableHeader.widthMm, tableHeader.heightMm);
+      y += tableHeader.heightMm;
+      if (firstRowImg) {
+        doc.addImage(firstRowImg.dataUrl, 'PNG', cursor.x, y, firstRowImg.widthMm, firstRowImg.heightMm);
+        y += firstRowImg.heightMm;
+        cursor.rowIndex += 1;
+      }
+      cursor.y = y;
+      cursor.headerDrawn = true;
+      if (cursor.rowIndex >= section.rows.length) {
+        cursor.sectionIndex += 1;
+        cursor.rowIndex = 0;
+        cursor.headerDrawn = false;
+      }
+      return true;
+    }
+
+    const cells = section.rows[cursor.rowIndex];
+    if (!cells) return false;
+    const rowImg = tableRowToImage(cells, colWidthsMm, {
+      header: false,
+      fontSizePt: SUMMARY_PDF_FONT_PT,
+      minRowHeightMm: 4.8,
+      maxLinesPerCell: 1,
+      cellPadPx: SUMMARY_PDF_CELL_PAD_PX,
+      columnLabels: SUMMARY_PDF_COLUMNS,
+    });
+    if (cursor.y + rowImg.heightMm > bottom) return false;
+    doc.addImage(rowImg.dataUrl, 'PNG', cursor.x, cursor.y, rowImg.widthMm, rowImg.heightMm);
+    cursor.y += rowImg.heightMm;
+    cursor.rowIndex += 1;
+    if (cursor.rowIndex >= section.rows.length) {
+      cursor.sectionIndex += 1;
+      cursor.rowIndex = 0;
+      cursor.headerDrawn = false;
+    }
+    return true;
+  };
+
+  let guard = 0;
+  while (cursor.sectionIndex < sections.length) {
+    if (tryAdvance()) {
+      guard = 0;
+      continue;
+    }
+    const atTop = cursor.y <= PAGE_MARGIN_Y + 0.5;
+    if (atTop || guard > 4) break;
+    doc.addPage();
+    cursor.y = PAGE_MARGIN_Y;
+    cursor.headerDrawn = false;
+    guard += 1;
+  }
+}
+
+function summaryPdfFileTokenFromLabel(label: string): string {
+  const trimmed = label.trim();
+  if (!trimmed) return 'group';
+  return trimmed.replace(/\s+/g, '_').replace(/[^\w가-힣_-]/gi, '');
+}
+
+function summaryPdfTitleForSingleGroup(
+  groupBy: ProductionRequestSummaryPdfGroup,
+  groupLabel: string
+): string {
+  if (groupBy === 'by_machine' && groupLabel !== '기계 미배정') {
+    return `생산요청 현황 (기계명 ${groupLabel})`;
+  }
+  return `생산요청 현황 (${groupLabel})`;
+}
+
+/**
+ * 현황 목록에서 선택한 제품군·기계 묶음 1개만 요약 PDF로 출력합니다.
+ */
+export async function downloadProductionRequestSummaryPdfForSingleGroup(
+  listRows: ProductionRequestListRow[],
+  groupBy: ProductionRequestSummaryPdfGroup,
+  groupLabel: string,
+  fileNamePrefix = 'admin_production_summary'
+): Promise<void> {
+  if (typeof document === 'undefined') {
+    throw new Error('PDF는 브라우저에서만 생성할 수 있습니다.');
+  }
+
+  const filtered = sortProductionListRowsForViewTab(
+    listRows.filter((row) => getProductionListRowGroupLabel(row, groupBy) === groupLabel),
+    groupBy
+  );
+
+  if (filtered.length === 0) {
+    throw new Error('표시할 생산요청이 없습니다.');
+  }
+
+  const sectionLabel =
+    groupBy === 'by_machine' && groupLabel !== '기계 미배정'
+      ? `기계명 ${groupLabel}`
+      : groupLabel;
+
+  const section: SummaryPdfSection = {
+    label: sectionLabel,
+    rows: filtered.map((row) => summaryPdfRowCells(row)),
+  };
+
+  const jsPDF = await loadJsPDF();
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  let y = PAGE_MARGIN_Y;
+  const titleBlock = pdfReportTitleRowToImage(
+    summaryPdfTitleForSingleGroup(groupBy, groupLabel),
+    `출력일시 ${new Date().toLocaleString('ko-KR')} · ${filtered.length}건`,
+    CONTENT_WIDTH_MM
+  );
+  doc.addImage(titleBlock.dataUrl, 'PNG', PAGE_MARGIN_X, y, titleBlock.widthMm, titleBlock.heightMm);
+  y += titleBlock.heightMm + 3;
+
+  drawSummaryPdfSectionsSingleColumn(doc, pageHeight, y, [section]);
+
+  const timestamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const token = summaryPdfFileTokenFromLabel(groupLabel);
+  const fileToken = groupBy === 'by_product_group' ? 'product_group' : 'machine';
+  openPdfBlob(doc.output('blob'), `${fileNamePrefix}_${fileToken}_${token}_${timestamp}.pdf`);
+}
+
 /**
  * 관리자 현황 요약 PDF — 제품군별·기계별 묶음, 지정 열만 출력.
  * 두 경우 모두 한 페이지를 좌·우로 나눠 배치한다.
